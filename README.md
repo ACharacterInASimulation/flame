@@ -16,7 +16,7 @@ Model training is still at the design stage.
 
 - 🚀 Minimal, easy-to-use, extensible training framework
 - 🤗 Seamless integration with `fla` and `transformers`
-- 🔄 Zero-cost data preprocessing: online tokenization, dataset shuffling, and multiple datasets support
+- 🔄 Online tokenization, resumable streaming, dataset mixtures, and [prepacked tokens](#prepacked-tokens)
 - 🔮 4D parallelism (coming soon)
 
 ## Setup
@@ -41,6 +41,35 @@ pip install git+https://github.com/pytorch/torchtitan.git@0b44d4c
 
 
 ## Dataset Preparation
+Flame supports Hugging Face Datasets 5.2.0 with the TorchTitan revision above. Set
+`training.dataset` to a Hub dataset, a local data source such as `json` or `parquet`
+with `training.data_files`, or a directory created by `save_to_disk()`. The default
+split is `train`. For a saved `DatasetDict`, select a named split with
+`training.dataset_split`. By default Flame tokenizes `text` or `content` and
+carries unused tokens into the next window, even when the same rows also
+contain `input_ids`.
+
+For Hugging Face sources, `build_dataset()` returns a native `Dataset` or
+`IterableDataset`. Methods such as `.map()` and `.take()` are available on
+streams. Pass the result directly to `build_dataloader()` for resumable seeded
+training. The loader shuffles once and saves the source position, random
+generator and up to 1,024 buffered examples per worker. Direct HF iteration and
+transformed streams use Hugging Face's own shuffle and resume behavior. If you
+need to transform a stream before training, load it with `seed=None`, apply
+the transformations, then call `flame.data.shuffle(stream, seed=42)` immediately
+before `build_dataloader()`.
+
+Keep the data, Datasets version, seed, world size, batch size and worker count
+fixed when resuming. The new streaming loader changes sample order. Resume
+old streaming checkpoints with the original versions or start a new data stream.
+If a stream has fewer shards than the total number of data workers, Flame falls
+back to downloading and resharding it locally.
+
+`python -m flame.utils.preprocess --streaming` tokenizes one batch at a time and
+saves a Hugging Face dataset. Set `TMPDIR` to a location with space for a temporary
+copy of the tokenized data. The command preserves document lengths, so its output
+needs packing before use as fixed-length rows.
+
 To download the dataset to your local disk, create a new Python file with the following content and execute it:
 
 ```py
@@ -53,10 +82,61 @@ dataset = load_dataset("HuggingFaceFW/fineweb-edu", name="default", num_proc=64,
 dataset = load_dataset("HuggingFaceFW/fineweb-edu", name="sample-100BT", num_proc=64, cache_dir="/your/cache/path")
 ```
 
+### Prepacked tokens
+
+Set `model.tokenizer_path` to the tokenizer that produced the IDs. For ordinary
+Hugging Face datasets, opt in with `training.packed = true`, the CLI flag
+`--training.packed`, or `build_dataloader(..., packed=True)` in Python. Selecting
+`packed_parquet` or `packed_bin` already opts in. Flame skips tokenization
+and returns integer `input_ids` and matching, unshifted
+`labels`. The model handles the next-token shift. Each row must already contain
+exactly `training.seq_len` valid tokens with no padding.
+
+| Source | Set `training.dataset` to | Additional settings |
+| --- | --- | --- |
+| Hugging Face dataset with an `input_ids` column | Hub name or saved directory | Set `packed = true` and choose `dataset_split` if needed |
+| Ordinary packed Parquet files | `"parquet"` | Set `packed = true` and `data_files` to the file or glob |
+| Local Parquet shards with a manifest | `"packed_parquet"` | Set `data_dir` to the directory and match `seq_len` to `max_seq_length` |
+| Headerless little-endian uint16 tokens with a manifest | `"packed_bin"` | Set `data_dir`, `seq_len` and `dataset_split` (`train`, `val` or `validation`) |
+
+For example, update the existing sections of your training TOML for a GPT-2
+corpus with 2,048-token Parquet rows.
+
+```toml
+[model]
+tokenizer_path = "openai-community/gpt2"
+
+[training]
+dataset = "packed_parquet"
+data_dir = "/path/to/fineweb_10bt_gpt2"
+seq_len = 2048
+context_len = 2048
+batch_size = 4
+num_workers = 2
+seed = 42
+varlen = false
+```
+
+Both local readers use `data_dir/dataset_manifest.json` directly. Parquet manifests
+specify `max_seq_length` and a `shards` list with a `filename` and optional
+`num_sequences` per shard. Binary manifests specify a `format` beginning with
+`headerless little-endian uint16` and a file and token count for each split
+(`train_file`, `train_tokens`, `val_file`, `val_tokens`). The binary reader
+memory-maps the selected split and drops an incomplete final window. The seed
+controls the order of Parquet shards or blocks of 1,024 binary windows each
+epoch. Ranks and workers read disjoint row ranges within each epoch.
+
+For document-aware attention, set `varlen = true` and `batch_size = 1`.
+Hugging Face rows can include a one-dimensional `cu_seqlens` column that starts
+at zero, increases strictly, and ends at `seq_len`. Local manifests can specify
+`eos_token_id` to split immediately after each end-of-document token. Otherwise
+Flame infers boundaries from the tokenizer. The collator also splits spans
+longer than `context_len`.
+
 ## Training Recipes
 
-Here's an example of training a 340M FLA Transformer model with a LLaMA-like architecture from scratch on a 100BT subset of the Fineweb-edu corpus ~~in streaming mode~~. (Do not use streaming mode if you are concerned about resuming training.)
- 
+This example trains a 340M FLA Transformer with a LLaMA-like architecture on a local 100BT subset of FineWeb-Edu.
+
 > [!WARNING]
 > If the dataset is not downloaded beforehand, the streaming mode will attempt to fetch it from a remote server and download it on-the-fly, which can be highly unstable during training due to network issues.  
 > For stable training, ensure the dataset is downloaded locally (see [**Dataset Preparation**](#dataset-preparation)). Otherwise, we assume you are only testing the new corpus.
@@ -192,13 +272,15 @@ options:
                         Skip batch updates when NaN or INF gradients are
                         encountered during training
   --training.dataset TRAINING.DATASET
-                        Dataset to use, with comma separated values
+                        Hugging Face dataset name(s), or packed_parquet /
+                        packed_bin with a local data_dir
   --training.dataset_name TRAINING.DATASET_NAME
                         The name of the dataset config, with comma separated
                         values if provided
   --training.dataset_split TRAINING.DATASET_SPLIT
                         Dataset split to use, with comma separated values if
                         provided
+  --training.packed     Use fixed-length input_ids from a Hugging Face dataset.
   --training.data_dir TRAINING.DATA_DIR
                         Data dirs to use, with comma separated values if
                         provided
@@ -214,6 +296,9 @@ options:
                         Number of subprocesses to use for data loading. 0
                         means that the data will be loaded in the main
                         process.
+  --training.pin_memory Pin host memory for device transfers.
+  --training.persistent_workers
+                        Keep workers alive between DataLoader iterations.
   --training.prefetch_factor TRAINING.PREFETCH_FACTOR
                         Number of batches loaded in advance by each worker.2
                         means there will be a total of 2 * num_workers batches

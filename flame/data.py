@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
-import copy
 import pickle
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 
-import datasets
 import numpy as np
 import torch
-from datasets import Dataset, IterableDataset, interleave_datasets, load_dataset
-from datasets.iterable_dataset import ShufflingConfig
+from datasets import Dataset, DatasetDict, IterableDataset, interleave_datasets, load_dataset, load_from_disk
 from torch.distributed.checkpoint.stateful import Stateful
+from torch.utils.data import IterableDataset as TorchIterableDataset
 from torchdata.stateful_dataloader import StatefulDataLoader
+from torchtitan.tools.logging import logger
 from transformers import PreTrainedTokenizer
 
-from torchtitan.tools import utils
-from torchtitan.tools.logging import logger
+from flame.packed import PackedRows, PackedSource, packed_example
 
 
 class BufferShuffledIterableDataset(IterableDataset):
@@ -153,12 +152,16 @@ class BufferShuffledIterableDataset(IterableDataset):
         self._epoch = state_dict['epoch']
 
 
-class OnlineTokenizedIterableDataset(IterableDataset):
+class OnlineTokenizedIterableDataset(TorchIterableDataset):
+    """Pack tokenized text into windows or forward a prepacked HF row unchanged."""
+
     def __init__(
-        self, dataset: Dataset, tokenizer: PreTrainedTokenizer, seq_len: int = 2048, rank: int = 0, world_size: int = 1
-    ) -> OnlineTokenizedIterableDataset:
+        self, dataset, tokenizer: PreTrainedTokenizer, seq_len: int = 2048, rank: int = 0,
+        world_size: int = 1, packed: bool = False,
+    ) -> None:
         self.dataset = dataset
         self.tokenizer = tokenizer
+        self.packed = packed
 
         self.data = dataset.shard(world_size, rank)
         self.seq_len = seq_len
@@ -172,140 +175,143 @@ class OnlineTokenizedIterableDataset(IterableDataset):
         if self.states is not None:
             self.data.load_state_dict(self.states)
 
+        # A checkpoint may have been taken partway through a long document.
+        yield from self._chunks()
         while True:
-            for sample in self.tokenize(self.data):
-                # keep appending the samples to the token buffer
-                self.tokens += sample
+            resumed = self.states is not None
+            seen = False
+            if self.packed:
+                for row in self.data:
+                    if row.get('input_ids') is None:
+                        raise ValueError("training.packed requires an input_ids column in every row")
+                    self.states = self.data.state_dict()
+                    seen = True
+                    yield packed_example(row, self.seq_len)
+            else:
+                for sample in self.tokenize(self.data):
+                    if len(sample) == 0:
+                        continue
+                    seen = True
+                    self.tokens.extend(sample)
+                    yield from self._chunks()
+            if not seen and not resumed:
+                raise ValueError("Empty training shard. Check the dataset split and number of workers.")
+            # HF keeps the starting checkpoint on the iterable. A new pass must
+            # start at the beginning, even when we resumed at the very last row.
+            self.data = self.dataset.shard(self.world_size, self.rank)
+            self.states = None
 
-                while len(self.tokens) >= self.seq_len:
-                    input_ids = torch.tensor(self.tokens[:self.seq_len], dtype=torch.long)
-                    self.tokens = self.tokens[self.seq_len:]
-                    yield {'input_ids': input_ids}
+    def _chunks(self):
+        while len(self.tokens) >= self.seq_len:
+            input_ids = torch.tensor(self.tokens[:self.seq_len], dtype=torch.long)
+            self.tokens = self.tokens[self.seq_len:]
+            yield {'input_ids': input_ids}
 
     def tokenize(self, data, buffer_size: int = 64):
-        buffer, states = [], []
+        texts, states = [], []
+
+        def encode():
+            for state, ids in zip(states, self.tokenizer(texts, return_attention_mask=False)['input_ids']):
+                self.states = state
+                yield ids
+            texts.clear()
+            states.clear()
+
         for sample in data:
-            if sample.get('text', None) is not None:
-                buffer.append(sample['text'])
-            elif sample.get('content', None) is not None:
-                buffer.append(sample['content'])
-            else:
-                raise ValueError(f"No 'text' or 'content' field found in sample:\n{sample}")
-            states.append(self.data.state_dict())
-            if len(buffer) == buffer_size:
-                for s, tokenized in zip(states, self.tokenizer(buffer, return_attention_mask=False)['input_ids']):
-                    self.states = s
-                    yield tokenized
-                buffer, states = [], []
-        if len(buffer) > 0:
-            for s, tokenized in zip(states, self.tokenizer(buffer, return_attention_mask=False)['input_ids']):
-                self.states = s
-                yield tokenized
+            text = sample.get('text')
+            if text is None:
+                text = sample.get('content')
+            if text is None:
+                raise ValueError(
+                    "No 'text' or 'content' field found. For fixed-length input_ids set training.packed = true."
+                )
+            texts.append(text)
+            states.append(data.state_dict())
+            if len(texts) == buffer_size:
+                yield from encode()
+        if texts:
+            yield from encode()
 
     def state_dict(self):
-        return {'states': self.states, 'tokens': deepcopy(self.tokens)}
+        return {'states': self.states, 'tokens': self.tokens.copy()}
 
     def load_state_dict(self, state_dict):
         self.states = state_dict['states']
-        self.tokens = deepcopy(state_dict['tokens'])
+        self.tokens = state_dict['tokens'].copy()
 
 
-class BufferShuffledExamplesIterable(datasets.iterable_dataset.BufferShuffledExamplesIterable):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+class ResumableShuffle(TorchIterableDataset):
+    """Shuffle a stream using only public HF iteration, sharding and checkpoint APIs.
 
-    def _init_state_dict(self) -> dict:
-        self._state_dict = self.ex_iterable._init_state_dict()
-        self._state_dict['mem_buffer'] = ([],)
-        self._state_dict['bit_generator_state'] = self.generator.bit_generator.state
-        self._state_dict['bit_generator_index_offset'] = 0
-        self._state_dict['bit_generator_index_offset_shuffle'] = 0
-        return self._state_dict
+    HF's streaming shuffle discards the buffer on resume. Keep the source cursor,
+    immutable examples and RNG together, including while draining the final buffer.
+    """
+
+    def __init__(self, dataset, generator, buffer_size):
+        self.dataset = dataset
+        self.generator = generator
+        self.buffer_size = buffer_size
+        self.rng = deepcopy(generator)
+        self.buffer = []
+        self.draining = False
+        self.resume = None
+
+    def shard(self, num_shards, index):
+        return ResumableShuffle(self.dataset.shard(num_shards, index), self.generator, self.buffer_size)
 
     def __iter__(self):
-        buffer_size = self.buffer_size
-        rng = deepcopy(self.generator)
-        # this is the shuffle buffer that we keep in memory
-        mem_buffer = self._state_dict['mem_buffer'][0]
-        # this is an infinite iterator that randomly samples the index of the source to pick examples from
-        index_offset = self._state_dict['bit_generator_index_offset'] if self._state_dict else 0
-        if self._state_dict:
-            rng.bit_generator.state = self._state_dict['bit_generator_state']
-        indices_iterator = self._iter_random_indices(rng, buffer_size, random_batch_size=buffer_size)
-        # skip already consumed ones
-        for _ in range(index_offset):
-            i = next(indices_iterator)
+        self.rng = deepcopy(self.generator)
+        self.buffer = []
+        self.draining = False
+        if self.resume is not None:
+            self.rng.bit_generator.state = self.resume['rng']
+            self.buffer = self.resume['buffer'].copy()
+            self.draining = self.resume['draining']
+            if not self.draining:
+                self.dataset.load_state_dict(self.resume['source'])
+            self.resume = None
 
-        for x in self.ex_iterable:
-            if len(mem_buffer) < buffer_size:  # if the buffer is not full, keep filling the buffer
-                mem_buffer.append(x)
-            else:  # otherwise, pick an example from it
-                i = next(indices_iterator)
-                index_offset = (index_offset + 1) % buffer_size
-                if self._state_dict:
-                    self._state_dict['bit_generator_index_offset'] = index_offset
-                    if index_offset == 0:
-                        self._state_dict['bit_generator_state'] = rng.bit_generator.state
-                selected = mem_buffer[i]
-                mem_buffer[i] = x  # replace the picked example by a new one
-                yield selected
+        if not self.draining:
+            for row in self.dataset:
+                if len(self.buffer) < self.buffer_size:
+                    self.buffer.append(row)
+                else:
+                    i = self.rng.integers(self.buffer_size)
+                    self.buffer[i], row = row, self.buffer[i]
+                    yield row
+            self.draining = True
+            self.rng.shuffle(self.buffer)
+        while self.buffer:
+            yield self.buffer.pop()
 
-        index_offset = self._state_dict['bit_generator_index_offset_shuffle'] if self._state_dict else 0
-        if self._state_dict:
-            rng.bit_generator.state = self._state_dict['bit_generator_state']
+    def state_dict(self):
+        return {
+            'source': self.dataset.state_dict(),
+            'rng': self.rng.bit_generator.state,
+            'buffer': self.buffer.copy(),
+            'draining': self.draining,
+        }
 
-        # when we run out of examples, we shuffle the remaining examples in the buffer and yield them
-        for i in rng.permutation(len(mem_buffer))[index_offset:].tolist():
-            index_offset = index_offset + 1
-            if self._state_dict:
-                self._state_dict['bit_generator_index_offset_shuffle'] = index_offset
-            yield mem_buffer[i]
-
-    def shuffle_data_sources(self, generator: np.random.Generator) -> BufferShuffledExamplesIterable:
-        """Shuffle the wrapped examples iterable as well as the shuffling buffer."""
-        return BufferShuffledExamplesIterable(
-            self.ex_iterable.shuffle_data_sources(generator), buffer_size=self.buffer_size, generator=generator
-        )
-
-    def shard_data_sources(self, num_shards: int, index: int, contiguous=True) -> BufferShuffledExamplesIterable:
-        """Keep only the requested shard."""
-        return BufferShuffledExamplesIterable(
-            self.ex_iterable.shard_data_sources(num_shards, index, contiguous=contiguous),
-            buffer_size=self.buffer_size,
-            generator=self.generator,
-        )
-
-    def load_state_dict(self, state_dict: dict) -> dict:
-        def _inner_load_state_dict(state, new_state):
-            if new_state is not None and isinstance(state, dict):
-                for key in new_state:
-                    state[key] = _inner_load_state_dict(state[key], new_state[key])
-                return state
-            elif new_state is not None and isinstance(state, list):
-                for i in range(len(state)):
-                    state[i] = _inner_load_state_dict(state[i], new_state[i])
-                return state
-            return new_state
-
-        return _inner_load_state_dict(self._state_dict, state_dict)
+    def load_state_dict(self, state_dict):
+        if not {'source', 'rng', 'buffer', 'draining'} <= state_dict.keys():
+            raise ValueError(
+                "Incompatible streaming dataloader checkpoint. Resume with the original Flame and Datasets "
+                "versions or start a new data stream."
+            )
+        self.resume = state_dict
 
 
-def shuffle(
-    dataset: IterableDataset,
-    seed: int = 42,
-    generator: np.random.Generator = None,
-    buffer_size: int = 1024,
-):
-    generator = np.random.default_rng(seed) if generator is None else deepcopy(generator)
-    return IterableDataset(
-        ex_iterable=BufferShuffledExamplesIterable(dataset._ex_iterable, buffer_size=buffer_size, generator=generator),
-        info=dataset._info.copy(),
-        split=dataset._split,
-        formatting=dataset._formatting,
-        shuffling=ShufflingConfig(generator=generator, _original_seed=seed),
-        distributed=copy.deepcopy(dataset._distributed),
-        token_per_repo_id=dataset._token_per_repo_id,
-    )
+def shuffle(dataset: IterableDataset, seed: int = 42, generator=None, buffer_size: int = 1024):
+    """Return a native HF stream and defer Flame's checkpointable shuffle to training."""
+    if generator is None:
+        result = dataset.shuffle(seed=seed, buffer_size=buffer_size)
+        generator = np.random.default_rng(seed)
+    else:
+        result = dataset.shuffle(generator=generator, buffer_size=buffer_size)
+    # Keep the public HF view usable for map/take/preprocessing. When passed
+    # straight to build_dataloader, shuffle the original source exactly once.
+    result._flame_shuffle = (dataset, deepcopy(generator), buffer_size)
+    return result
 
 
 @dataclass
@@ -322,13 +328,18 @@ class DataCollatorForLanguageModeling:
             (as determined by `cu_seqlens`) will be further chunked.
         varlen (`bool`):
             Whether to handle variable length concatenated sequences (`True`) or padded batches (`False`).
+        packed_eos_id (`int`, optional):
+            Token marking the end of each document in a local packed corpus.
+        packed (`bool`):
+            Validate and split precomputed boundaries for packed training rows.
 
     Returns:
         A dictionary with the following keys:
         - `input_ids`: Tensor of input IDs. Shape `[batch_size, seq_len]` if `varlen=False`, `[1, total_len]` if `varlen=True`.
         - `labels`: Tensor of labels. Shape matches `input_ids`. Padding positions are masked with -100 if `varlen=False`.
         - `attention_mask`: Tensor indicating non-padding tokens (only if `varlen=False`). Shape matches `input_ids`.
-        - `cu_seqlens`: Tensor of cumulative sequence lengths (only if `varlen=True`). Shape `[1, num_sequences + 1]`.
+        - `cu_seqlens`: Flat cumulative lengths for packed training or inferred boundaries.
+          The original direct collator interface preserves `[1, N]` for supplied boundaries.
 
     NOTE: When `varlen=True`, the `batch_size` must be 1.
     """
@@ -336,6 +347,8 @@ class DataCollatorForLanguageModeling:
     tokenizer: PreTrainedTokenizer
     context_len: Optional[int] = None
     varlen: bool = False
+    packed_eos_id: Optional[int] = None
+    packed: bool = False
 
     def __call__(self, examples: List[Union[List[int], Dict[str, Any]]]) -> Dict[str, Any]:
         if not isinstance(examples[0], Dict):
@@ -391,109 +404,39 @@ class DataCollatorForLanguageModeling:
             if len(examples) > 1:
                 raise ValueError('The batch size must be 1 for inputs with variable lengths (varlen=True).')
 
-            batch = {'input_ids': torch.cat([example['input_ids'] for example in examples], dim=0).unsqueeze(0)}
-
-            # --- cu_seqlens calculation logic remains the same ---
+            ids = examples[0]['input_ids']
+            # A single packed row may otherwise reference an entire Parquet
+            # record batch when transferred from a DataLoader worker.
+            batch = {'input_ids': torch.stack([ids])}
             if 'cu_seqlens' in examples[0]:
-                batch['cu_seqlens'] = (
-                    torch.cat([example['cu_seqlens'] for example in examples], dim=0).unsqueeze(0).to(dtype=torch.int32)
-                )  # Ensure int32
+                boundaries = examples[0]['cu_seqlens']
+                if not self.packed:
+                    batch['cu_seqlens'] = boundaries.unsqueeze(0).to(dtype=torch.int32)
+                    batch['labels'] = batch['input_ids'].clone()
+                    return batch
+                if (boundaries.ndim != 1 or boundaries.numel() < 2 or boundaries[0] != 0
+                        or boundaries[-1] != ids.numel() or not torch.all(boundaries[1:] > boundaries[:-1])):
+                    raise ValueError("cu_seqlens must increase strictly from 0 to the packed row length")
             else:
-                # determine boundaries by bos/eos positions
-                # Check for bos_token_id first
-                if self.tokenizer.bos_token_id is not None:
-                    cu_seqlens = []
-                    # Handle case where the sequence doesn't start with BOS
-                    if batch['input_ids'][0, 0] != self.tokenizer.bos_token_id:
-                        cu_seqlens.append(torch.tensor([0], device=batch['input_ids'].device))  # Match device
-                    # Find all BOS token positions
-                    bos_positions = torch.where(batch['input_ids'].eq(self.tokenizer.bos_token_id))[1]
-                    # Ensure bos_positions is on the correct device if empty
-                    if bos_positions.numel() == 0 and len(cu_seqlens) > 0:
-                        cu_seqlens.append(bos_positions.to(cu_seqlens[0].device))
-                    elif bos_positions.numel() > 0:
-                        cu_seqlens.append(bos_positions)
-                    # Add the end of the entire batch
-                    cu_seqlens.append(
-                        torch.tensor([batch['input_ids'].size(1)], device=batch['input_ids'].device)
-                    )  # Match device and use size(1)
-                    # Filter out empty tensors before cat
-                    cu_seqlens = [t for t in cu_seqlens if t.numel() > 0]
-                    if not cu_seqlens:  # Handle case where input is empty or has no BOS
-                        batch['cu_seqlens'] = torch.tensor(
-                            [0, batch['input_ids'].size(1)], dtype=torch.int32, device=batch['input_ids'].device
-                        )
-                    else:
-                        batch['cu_seqlens'] = torch.cat(cu_seqlens, dim=0).to(dtype=torch.int32)
-
-                # Else, check for eos_token_id
+                # A manifest EOS identifies the end of a document even for a
+                # tokenizer that uses the same ID for BOS and EOS.
+                if self.packed_eos_id is not None:
+                    cuts = torch.where(ids == self.packed_eos_id)[0] + 1
+                elif self.tokenizer.bos_token_id is not None:
+                    cuts = torch.where(ids == self.tokenizer.bos_token_id)[0]
                 elif self.tokenizer.eos_token_id is not None:
-                    cu_seqlens = [torch.tensor([0], device=batch['input_ids'].device)]  # Match device
-                    # Find positions *after* EOS tokens
-                    eos_positions = torch.where(batch['input_ids'].eq(self.tokenizer.eos_token_id))[1] + 1
-                    # Ensure eos_positions is on the correct device if empty
-                    if eos_positions.numel() > 0:
-                        cu_seqlens.append(eos_positions)
-                    # Handle case where the sequence doesn't end with EOS
-                    if batch['input_ids'][0, -1] != self.tokenizer.eos_token_id:
-                        # Only add the final length if the last found EOS wasn't already the end
-                        if eos_positions.numel() == 0 or eos_positions[-1] != batch['input_ids'].size(1):
-                            cu_seqlens.append(
-                                torch.tensor([batch['input_ids'].size(1)], device=batch['input_ids'].device)
-                            )  # Match device and use size(1)
-                    # Filter out empty tensors before cat
-                    cu_seqlens = [t for t in cu_seqlens if t.numel() > 0]
-                    if not cu_seqlens:  # Handle case where input is empty or has no EOS
-                        batch['cu_seqlens'] = torch.tensor(
-                            [0, batch['input_ids'].size(1)], dtype=torch.int32, device=batch['input_ids'].device
-                        )
-                    else:
-                        batch['cu_seqlens'] = torch.cat(cu_seqlens, dim=0).to(dtype=torch.int32)
-                # Else, neither BOS nor EOS is usable
+                    cuts = torch.where(ids == self.tokenizer.eos_token_id)[0] + 1
                 else:
-                    raise ValueError(
-                        'For varlen=True without precomputed cu_seqlens, the tokenizer must have either a bos_token_id '
-                        'or an eos_token_id defined to act as sequence separators.'
-                    )
+                    raise ValueError("varlen=True requires cu_seqlens, a BOS token or an EOS token")
+                cuts = cuts[(cuts > 0) & (cuts < ids.numel())]
+                boundaries = torch.cat([ids.new_zeros(1), cuts, ids.new_tensor([ids.numel()])])
 
-                # --- cu_seqlens validation checks remain the same ---
-                if batch['cu_seqlens'].numel() < 2:
-                    raise ValueError(f'Calculated cu_seqlens must have at least start and end: {batch["cu_seqlens"]}')
-                if not torch.all(batch['cu_seqlens'][1:] >= batch['cu_seqlens'][:-1]):
-                    raise ValueError(f'Calculated cu_seqlens are not monotonically increasing: {batch["cu_seqlens"]}')
-                if batch['cu_seqlens'][0] != 0:
-                    raise ValueError(f'Calculated cu_seqlens do not start at 0: {batch["cu_seqlens"]}')
-                if batch['cu_seqlens'][-1] != batch['input_ids'].size(1):
-                    # Allow empty sequence case where cu_seqlens=[0, 0] and input_ids.size(1)=0
-                    if not (batch['cu_seqlens'].tolist() == [0, 0] and batch['input_ids'].size(1) == 0):
-                        raise ValueError(
-                            f'Calculated cu_seqlens do not end at total length {batch["input_ids"].size(1)}: '
-                            f'{batch["cu_seqlens"]}'
-                        )
-
-                # --- context_len splitting logic remains the same ---
-                if self.context_len is not None:
-                    # This logic splits sequences based on context_len *after* initial boundaries are found
-                    bos = batch['cu_seqlens'][:-1].tolist()
-                    eos = batch['cu_seqlens'][1:].tolist()
-                    # Handle empty sequences between boundaries
-                    split_boundaries = []
-                    for i, j in zip(bos, eos):
-                        if i < j:  # Only process non-empty sequences
-                            split_boundaries.append(torch.arange(i, j, self.context_len, device=batch['input_ids'].device))
-                    # Add the final end point if it wasn't included by arange
-                    final_end_point = torch.tensor([batch['input_ids'].size(1)], device=batch['input_ids'].device)
-                    # Concatenate all boundaries
-                    if not split_boundaries:  # Handle case of completely empty input
-                        batch['cu_seqlens'] = torch.tensor([0, 0], dtype=torch.int32, device=batch['input_ids'].device)
-                    else:
-                        batch['cu_seqlens'] = torch.cat(split_boundaries + [final_end_point]).to(dtype=torch.int32)
-                        # Ensure uniqueness and sort, as arange might duplicate the endpoint
-                        batch['cu_seqlens'] = torch.unique(batch['cu_seqlens'])
-
-            # Create labels directly from input_ids, NO padding mask needed for varlen
-            labels = batch['input_ids'].clone()
-            batch['labels'] = labels
+            if self.context_len is not None and torch.any(boundaries.diff() > self.context_len):
+                points = boundaries.tolist()
+                starts = [i for a, b in zip(points, points[1:]) for i in range(a, b, self.context_len)]
+                boundaries = ids.new_tensor(starts + [ids.numel()])
+            batch['cu_seqlens'] = boundaries.to(dtype=torch.int32)
+            batch['labels'] = batch['input_ids'].clone()
 
         return batch
 
@@ -506,12 +449,12 @@ class ParallelAwareDataLoader(StatefulDataLoader, Stateful):
     def __init__(
         self,
         rank: int,
-        dataset: IterableDataset,
+        dataset: TorchIterableDataset,
         batch_size: int,
         collate_fn: Callable,
         num_workers: int = 0,
         pin_memory: bool = False,
-        prefetch_factor: int = 2,
+        prefetch_factor: Optional[int] = 2,
         persistent_workers: bool = False,
         snapshot_every_n_steps: Optional[int] = 1,
     ):
@@ -521,8 +464,8 @@ class ParallelAwareDataLoader(StatefulDataLoader, Stateful):
             collate_fn=collate_fn,
             num_workers=num_workers,
             pin_memory=pin_memory,
-            prefetch_factor=prefetch_factor,
-            persistent_workers=persistent_workers,
+            prefetch_factor=prefetch_factor if num_workers else None,
+            persistent_workers=persistent_workers and num_workers > 0,
             snapshot_every_n_steps=snapshot_every_n_steps,
         )
         self.rank = rank
@@ -542,193 +485,106 @@ class ParallelAwareDataLoader(StatefulDataLoader, Stateful):
         super().load_state_dict(pickle.loads(state_dict[f'rank_{self.rank}']))
 
 
+def _load_source(path, name, split, directory, filenames, streaming, num_workers, min_shards):
+    # save_to_disk creates a memory-mapped Dataset or DatasetDict, which
+    # load_dataset cannot open. Keep the same sharding path as other local data.
+    if (Path(path) / 'state.json').is_file() or (Path(path) / 'dataset_dict.json').is_file():
+        if directory or filenames:
+            raise ValueError("Point dataset directly at the save_to_disk directory without data_dir or data_files")
+        saved = load_from_disk(path)
+        if isinstance(saved, DatasetDict):
+            return saved[split]
+        if split not in ('train', str(saved.split)):
+            raise ValueError(f"Single saved dataset has no split {split!r}")
+        return saved
+
+    args = dict(path=path, name=name, split=split, data_dir=directory, data_files=filenames)
+    if streaming:
+        stream = load_dataset(**args, streaming=True)
+        if not min_shards or stream.num_shards >= min_shards:
+            return stream
+        logger.warning(
+            f"{path} has {stream.num_shards} shards. Disabling streaming to create {min_shards} shards."
+        )
+    return load_dataset(**args, streaming=False, num_proc=num_workers or None)
+
+
 def build_dataset(
     dataset: str,
     dataset_name: str = None,
     dataset_split: str = 'train',
     data_dir: str = None,
     data_files: str = None,
-    data_probs: List[float] = None,
+    data_probs: Union[str, List[float]] = None,
     streaming: bool = False,
     dp_degree: Optional[int] = None,
     num_workers: int = 32,
     seed: Optional[int] = None,
-) -> IterableDataset:
-    color = utils.Color
-    min_num_shards = dp_degree * num_workers if dp_degree else None
-    if len(dataset.split(',')) == 1:
-        dataset = load_dataset(
-            path=dataset,
-            name=dataset_name,
-            split=dataset_split,
-            data_dir=data_dir,
-            data_files=data_files,
-            trust_remote_code=True,
-            streaming=streaming,
-            num_proc=num_workers if not streaming else None,
-        )
-        logger.info(f"Shuffling the dataset with seed {seed}")
-        if not streaming:
-            # the states of map-style dataset is recoverable after shuffling
+):
+    if dataset in ('packed_parquet', 'packed_bin'):
+        if not data_dir or data_files or data_probs:
+            raise ValueError(f"{dataset} expects a single data_dir containing dataset_manifest.json")
+        return PackedSource(dataset, data_dir, dataset_split or 'train', seed)
+
+    paths = str(dataset).split(',')
+    count = len(paths)
+
+    def options(value, field, default=None):
+        if value is None or value == default:
+            return [default] * count
+        values = value.split(',') if isinstance(value, str) and count > 1 else [value]
+        if len(values) != count:
+            raise ValueError(f"Expected one {field} per dataset, got {len(values)} for {count} datasets")
+        return [v or default for v in values]
+
+    names = options(dataset_name, 'dataset_name')
+    splits = options(dataset_split, 'dataset_split', 'train')
+    dirs = options(data_dir, 'data_dir')
+    files = options(data_files, 'data_files')
+    if count > 1:
+        if data_probs is None:
+            raise ValueError("Data sampling probabilities are required if using multiple datasets")
+        probs = data_probs.split(',') if isinstance(data_probs, str) else data_probs
+        if len(probs) != count:
+            raise ValueError("Expected one sampling probability per dataset")
+        probs = [float(p) for p in probs]
+
+    min_shards = dp_degree * max(1, num_workers) if dp_degree else None
+    subsets = []
+    has_stream = False
+    for path, name, split, directory, filenames in zip(paths, names, splits, dirs, files):
+        subset = _load_source(path, name, split, directory, filenames, streaming, num_workers, min_shards)
+        if count > 1:
+            # Normalize map-style columns before converting to streams. An
+            # iterable rename can lose the interleave cursor on Datasets 3/4.
+            columns = subset.column_names or list(next(iter(subset)))
+            if not any(c in columns for c in ('text', 'content', 'input_ids')):
+                raise ValueError(f"Subset {path} has no 'text', 'content' or 'input_ids' column")
+            subset = subset.select_columns([c for c in ('text', 'content', 'input_ids', 'cu_seqlens') if c in columns])
+            if 'content' in columns and 'text' not in columns and isinstance(subset, Dataset):
+                subset = subset.rename_column('content', 'text')
+        if isinstance(subset, Dataset):
             if seed is not None:
-                dataset = dataset.shuffle(seed=seed)
-            if min_num_shards is not None:
-                dataset = dataset.to_iterable_dataset(num_shards=min_num_shards)
+                subset = subset.shuffle(seed=seed)
+            if min_shards:
+                subset = subset.to_iterable_dataset(num_shards=min_shards)
         else:
-            if min_num_shards is not None and dataset.num_shards < min_num_shards:
-                logger.warning(
-                    f"{color.red}"
-                    f"Dataset {dataset} has insufficient shards ({dataset.num_shards}). "
-                    f"Need {min_num_shards} shards minimum for {dp_degree} data parallel workers × "
-                    f"{num_workers} dataloader workers. "
-                    f"Disabling the streaming mode and resharding dataset to {min_num_shards} shards."
-                    f"{color.reset}"
-                )
-                dataset = load_dataset(
-                    path=dataset,
-                    name=dataset_name,
-                    split=dataset_split,
-                    data_dir=data_dir,
-                    data_files=data_files,
-                    trust_remote_code=True,
-                    streaming=False,
-                    num_proc=num_workers,
-                )
-                if seed is not None:
-                    dataset = dataset.shuffle(seed=seed)
-                dataset = dataset.to_iterable_dataset(num_shards=min_num_shards)
-            else:
-                if seed is not None:
-                    dataset = shuffle(dataset, seed=seed)
-    else:
-        datasets = dataset.split(",")
-        if dataset_name is not None:
-            dataset_names = [
-                name or None for name in dataset_name.split(",")
-            ]
-            assert len(dataset_names) == len(datasets), (
-                "The number of dataset names must match the number of datasets"
-            )
-        else:
-            dataset_names = [None] * len(datasets)
-        if dataset_split is not None:
-            dataset_splits = [split or "train"for split in dataset_split.split(",")]
-            assert len(dataset_splits) == len(datasets), (
-                "The number of dataset splits must match the number of datasets"
-            )
-        else:
-            dataset_splits = ["train"] * len(datasets)
-        if data_dir is not None:
-            data_dirs = [
-                data_dir or None for data_dir in data_dir.split(",")
-            ]
-            assert len(data_dirs) == len(datasets), (
-                "The number of data dirs must match the number of datasets"
-            )
-        else:
-            data_dirs = [None] * len(datasets)
-        if data_files is not None:
-            data_files = data_files.split(",")
-            assert len(data_files) == len(datasets), (
-                "The number of data files must match the number of datasets"
-            )
-        else:
-            data_files = [None] * len(datasets)
-        if data_probs is not None:
-            data_probs = [float(p) for p in data_probs.split(",")]
-            assert len(data_probs) == len(datasets), (
-                "The number of data probabilities must match the number of datasets"
-            )
-        else:
-            raise ValueError(
-                "Data sampling probabilities are required if using multiple datasets"
-            )
+            has_stream = True
+        subsets.append(subset)
 
-        subsets = []
-        for i, prob in enumerate(data_probs):
-            subset = load_dataset(
-                path=datasets[i],
-                name=dataset_names[i],
-                split=dataset_splits[i],
-                data_dir=data_dirs[i],
-                data_files=data_files[i],
-                trust_remote_code=True,
-                streaming=streaming,
-                num_proc=(
-                    num_workers
-                    if not streaming
-                    else None
-                ),
-            )
-            logger.info(
-                f"Subset {color.cyan}{datasets[i]}"
-                + (f":{dataset_names[i]} " if dataset_names[i] else " ")
-                + f"(p = {prob:.3f}){color.reset}:\n"
-                + f"{subset}"
-            )
-
-            logger.info(f"Shuffling the dataset with seed {seed}")
-            if not streaming:
-                # the states of map-style dataset is recoverable after shuffling
-                if seed is not None:
-                    subset = subset.shuffle(seed=seed)
-                if min_num_shards is not None:
-                    subset = subset.to_iterable_dataset(num_shards=min_num_shards)
-            else:
-                if min_num_shards is not None and subset.num_shards < min_num_shards:
-                    logger.warning(
-                        f"{color.red}"
-                        f"Dataset {datasets[i]} has insufficient shards ({subset.num_shards}). "
-                        f"Need {min_num_shards} shards minimum for desired data parallel workers × "
-                        f"{num_workers} dataloader workers. "
-                        f"Resharding dataset to {min_num_shards} shards and disabling streaming mode."
-                        f"{color.reset}"
-                    )
-                    # again, it's ok to directly shuffle the map-style dataset
-                    # we expect an error raised if the map-style dataset still has not enough data shards
-                    subset = load_dataset(
-                        path=datasets[i],
-                        name=dataset_names[i],
-                        split=dataset_splits[i],
-                        data_dir=data_dirs[i],
-                        data_files=data_files[i],
-                        trust_remote_code=True,
-                        streaming=False,
-                        num_proc=num_workers,
-                    )
-                    if seed is not None:
-                        subset = subset.shuffle(seed=seed)
-                    subset = subset.to_iterable_dataset(num_shards=min_num_shards)
-                else:
-                    # we set relatively small buffer size here as interleaving could provide some randomness
-                    if seed is not None:
-                        subset = shuffle(subset, seed=seed, buffer_size=max(128, 1024 // len(datasets)))
-
-            if "text" in subset.column_names:
-                subset = subset.select_columns("text")
-            elif "content" in subset.column_names:
-                subset = subset.select_columns("content")
-            else:
-                raise ValueError(
-                    f"Subset {datasets[i]} has no 'text' or 'content' column"
-                )
-            subsets.append(subset)
-
-        logger.info(
-            f"Interleaving {len(subsets)} datasets with probabilities {data_probs}"
-        )
-        dataset = interleave_datasets(
-            datasets=subsets,
-            probabilities=data_probs,
-            stopping_strategy="all_exhausted",
-            seed=seed,
-        )
-    logger.info(f"{dataset}")
-    return dataset
+    result = subsets[0]
+    if count > 1:
+        logger.info(f"Interleaving {paths} with probabilities {probs}")
+        result = interleave_datasets(subsets, probabilities=probs, stopping_strategy="all_exhausted", seed=seed)
+    logger.info(f"{result}")
+    if has_stream and seed is not None:
+        # A single shuffle after interleaving keeps all source cursors together.
+        return shuffle(result, seed=seed)
+    return result
 
 
 def build_dataloader(
-    dataset: IterableDataset,
+    dataset,
     tokenizer: PreTrainedTokenizer,
     rank: int,
     world_size: int,
@@ -740,17 +596,31 @@ def build_dataloader(
     pin_memory: bool = False,
     persistent_workers: bool = False,
     snapshot_every_n_steps: Optional[int] = 1,
+    prefetch_factor: int = 2,
+    packed: bool = False,
 ):
-    dataset = OnlineTokenizedIterableDataset(
-        dataset=dataset, tokenizer=tokenizer, seq_len=seq_len, rank=rank, world_size=world_size
-    )
+    if seq_len <= 0:
+        raise ValueError("seq_len must be positive")
+    collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, context_len=context_len, varlen=varlen, packed=packed)
+    if isinstance(dataset, PackedSource):
+        dataset = PackedRows(dataset, seq_len, rank, world_size, num_workers)
+        collator.packed_eos_id = dataset.eos_token_id
+    else:
+        if isinstance(dataset, Dataset):
+            dataset = dataset.to_iterable_dataset(num_shards=world_size * max(1, num_workers))
+        if hasattr(dataset, '_flame_shuffle'):
+            dataset = ResumableShuffle(*dataset._flame_shuffle)
+        dataset = OnlineTokenizedIterableDataset(
+            dataset=dataset, tokenizer=tokenizer, seq_len=seq_len, rank=rank, world_size=world_size, packed=packed
+        )
     return ParallelAwareDataLoader(
         rank=rank,
         dataset=dataset,
         batch_size=batch_size,
-        collate_fn=DataCollatorForLanguageModeling(tokenizer=tokenizer, context_len=context_len, varlen=varlen),
+        collate_fn=collator,
         num_workers=num_workers,
         pin_memory=pin_memory,
         persistent_workers=persistent_workers,
         snapshot_every_n_steps=snapshot_every_n_steps,
+        prefetch_factor=prefetch_factor,
     )

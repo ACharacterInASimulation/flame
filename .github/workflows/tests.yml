@@ -8,12 +8,18 @@ on:
 
 jobs:
   data:
-    name: data (py${{ matrix.python-version }})
+    name: data (py${{ matrix.python-version }}, ${{ matrix.datasets }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.12']
+        include:
+          - python-version: '3.10'
+            datasets: 'datasets==3.6.0'
+          - python-version: '3.12'
+            datasets: 'datasets>=4,<5'
+          - python-version: '3.12'
+            datasets: 'datasets>=5.2'
     steps:
       - name: Check out repo
         uses: actions/checkout@v4
@@ -26,13 +32,11 @@ jobs:
       - name: Install dependencies
         # CPU-only torch + the subset of runtime deps that `flame.data` actually
         # touches. We skip flash-linear-attention / triton (need CUDA) and
-        # torchtitan (stubbed by tests/conftest.py). `datasets` is pinned to
-        # <4.0 because `flame.data` imports `ShufflingConfig` from
-        # `datasets.iterable_dataset`, which was removed in 4.x.
+        # torchtitan (stubbed by tests/conftest.py).
         run: |
           python -m pip install -U pip
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
-          python -m pip install torchdata 'datasets>=3.3.0,<4.0' 'transformers>=4.45.0' pytest
+          python -m pip install torchdata '${{ matrix.datasets }}' 'transformers>=4.45.0' pytest tomli
 
       - name: Run data tests
-        run: python -m pytest tests/test_data.py -v --tb=short
+        run: python -m pytest tests/test_data.py tests/test_packed.py -v --tb=short

@@ -12,19 +12,26 @@ Tokens yielded on either side of a checkpoint must be identical.
 """
 from __future__ import annotations
 
+import json
 import pickle
 from typing import List
 
 import pytest
 import torch
-from datasets import Dataset
+from datasets import Dataset, IterableDataset, load_from_disk
 from torchdata.stateful_dataloader import StatefulDataLoader
 
+from flame.config_manager import JobConfig
 from flame.data import (
+    DataCollatorForLanguageModeling,
     OnlineTokenizedIterableDataset,
     ParallelAwareDataLoader,
+    ResumableShuffle,
+    build_dataloader,
+    build_dataset,
+    shuffle,
 )
-
+from flame.utils.preprocess import preprocess
 
 # --------------------------------------------------------------------------- #
 # Helpers
@@ -182,10 +189,6 @@ def _build_parallel_dl(ds, rank, world_size, num_workers, seq_len=32):
         num_workers=num_workers,
         snapshot_every_n_steps=1,
     )
-    # prefetch_factor must be None when num_workers == 0 (torchdata enforces this).
-    # ParallelAwareDataLoader's default (2) fails that check, so override explicitly.
-    if num_workers == 0:
-        kwargs["prefetch_factor"] = None
     return ParallelAwareDataLoader(**kwargs)
 
 
@@ -269,3 +272,207 @@ def test_resume_preserves_seq_len(seq_len):
     for _ in range(5):
         batch = next(iter(dl2))
         assert batch["input_ids"].shape == (1, seq_len)
+
+
+# --------------------------------------------------------------------------- #
+# 6. Public builders with real local Hugging Face datasets
+# --------------------------------------------------------------------------- #
+
+
+def _json_text(path, rows, field="text"):
+    with path.open("w") as f:
+        for i in range(rows):
+            f.write(json.dumps({field: f"{i:08d}"}) + "\n")
+    return str(path)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_local_dataset_default_split_resume_and_repeat(tmp_path, streaming):
+    path = _json_text(tmp_path / "sample.jsonl", 1072)
+
+    def make():
+        ds = build_dataset("json", data_files=path, dataset_split=None, dp_degree=1, num_workers=0,
+                           streaming=streaming, seed=27)
+        return build_dataloader(ds, DummyTokenizer(), rank=0, world_size=1, batch_size=4, seq_len=8, num_workers=0)
+
+    dl = make()
+    it = iter(dl)
+    head = [next(it)["input_ids"] for _ in range(5)]
+    checkpoint = dl.state_dict()
+    # Cross the end of the shuffle buffer and then the epoch boundary.
+    expected = [next(it)["input_ids"] for _ in range(270)]
+    epoch = torch.cat(head + expected)[:1072]
+    assert len(torch.unique(epoch, dim=0)) == 1072
+    assert not torch.equal(epoch[0], torch.tensor(list(b"00000000")))
+    resumed = make()
+    resumed.load_state_dict(checkpoint)
+    _assert_equal_sequences(collect(resumed, len(expected)), expected)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_multiple_sources_text_and_content(tmp_path, streaming):
+    size = 620 if streaming else 11
+    paths = [_json_text(tmp_path / "a.jsonl", size), _json_text(tmp_path / "b.jsonl", size + 2, "content")]
+
+    def make():
+        ds = build_dataset("json,json", data_files=",".join(paths), data_probs="0.5,0.5",
+                           dp_degree=1, num_workers=0, streaming=streaming, seed=42)
+        return build_dataloader(ds, DummyTokenizer(), rank=0, world_size=1, batch_size=1, seq_len=8)
+
+    dl = make()
+    it = iter(dl)
+    for _ in range(5):
+        next(it)
+    state = dl.state_dict()
+    expected = [next(it)["input_ids"] for _ in range(52)]
+    resumed = make()
+    resumed.load_state_dict(state)
+    _assert_equal_sequences(collect(resumed, len(expected)), expected)
+
+
+def test_streaming_multiworker_resume_and_sharding(tmp_path):
+    for i in range(4):
+        (tmp_path / f"{i}.jsonl").write_text(
+            ''.join(json.dumps({"text": f"{i}{row:07d}"}) + "\n" for row in range(1050))
+        )
+
+    def make(rank):
+        ds = build_dataset("json", data_files=str(tmp_path / "*.jsonl"), streaming=True,
+                           dp_degree=2, num_workers=2, seed=42)
+        return build_dataloader(ds, DummyTokenizer(), rank=rank, world_size=2, batch_size=1,
+                                seq_len=8, num_workers=2, snapshot_every_n_steps=3)
+
+    rows = set()
+    for rank in range(2):
+        dl = make(rank)
+        it = iter(dl)
+        for _ in range(5):
+            rows.add(next(it)["input_ids"][0, 0].item())
+        state = dl.state_dict()
+        expected = [next(it)["input_ids"] for _ in range(18)]
+        del it, dl
+        resumed = make(rank)
+        resumed.load_state_dict(state)
+        _assert_equal_sequences(collect(resumed, len(expected)), expected)
+    assert rows == set(b"0123")
+
+
+def test_nonstreaming_split_and_single_long_document(tmp_path):
+    path = _json_text(tmp_path / "sample.jsonl", 5)
+
+    def make():
+        ds = build_dataset("json", dataset_split="train[3:4]", data_files=path, dp_degree=1, num_workers=0)
+        return build_dataloader(ds, DummyTokenizer(), rank=0, world_size=1, batch_size=1, seq_len=2)
+
+    dl = make()
+    it = iter(dl)
+    next(it)
+    state = dl.state_dict()
+    resumed = make()
+    resumed.load_state_dict(state)
+    assert torch.cat(collect(resumed, 7), dim=1).tolist() == [list(b"00000300000003")]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_hf_public_methods_and_preprocessing(tmp_path, streaming):
+    path = _json_text(tmp_path / "sample.jsonl", 17)
+    ds = build_dataset("json", data_files=path, streaming=streaming, num_workers=0, seed=42)
+    assert isinstance(ds, IterableDataset if streaming else Dataset)
+    if streaming:
+        preview = ds.map(lambda row: {"text": "new!"}).select_columns("text").take(3)
+        assert list(preview) == [{"text": "new!"}] * 3
+        # DataLoader must respect transformations applied by the caller.
+        transformed = build_dataloader(preview, DummyTokenizer(), 0, 1, 1, 4)
+        assert next(iter(transformed))["input_ids"].tolist() == [list(b"new!")]
+        loader = build_dataloader(ds, DummyTokenizer(), 0, 1, 1, 8)
+        assert isinstance(loader.dataset.data, ResumableShuffle)
+    out = str(tmp_path / "saved")
+    preprocess(ds, DummyTokenizer(), out, batch_size=4, num_workers=0)
+    saved = load_from_disk(out)
+    assert sorted(saved["input_ids"]) == [list(f"{i:08d}".encode()) for i in range(17)]
+    assert list(saved["bits_per_token"]) == [8.0] * 17
+
+
+@pytest.mark.parametrize("field", ["text", "content"])
+@pytest.mark.parametrize("streaming", [False, True])
+def test_text_precedes_token_ids_unless_packed(tmp_path, field, streaming):
+    paths = []
+    for i in range(2):
+        path = tmp_path / f"{i}.jsonl"
+        path.write_text(json.dumps({field: "abcd", "input_ids": [9, 8, 7, 6]}) + "\n")
+        paths.append(str(path))
+    for n in (1, 2):
+        ds = build_dataset(",".join(["json"] * n), data_files=",".join(paths[:n]), data_probs="0.5,0.5" if n == 2 else None,
+                           dp_degree=1, num_workers=0, streaming=streaming, seed=17)
+        raw = build_dataloader(ds, DummyTokenizer(), 0, 1, 1, 4)
+        assert next(iter(raw))["input_ids"].tolist() == [list(b"abcd")]
+        packed = build_dataloader(ds, DummyTokenizer(), 0, 1, 1, 4, packed=True)
+        assert next(iter(packed))["input_ids"].tolist() == [[9, 8, 7, 6]]
+
+
+def test_packed_mode_must_match_columns():
+    with pytest.raises(ValueError, match="training.packed = true"):
+        next(iter(build_dataloader(Dataset.from_dict({"input_ids": [[1, 2]]}), DummyTokenizer(), 0, 1, 1, 2)))
+    with pytest.raises(ValueError, match="requires an input_ids column"):
+        next(iter(build_dataloader(Dataset.from_dict({"text": ["ab"]}), DummyTokenizer(), 0, 1, 1, 2, packed=True)))
+
+
+def test_legacy_collator_precomputed_shape():
+    collator = DataCollatorForLanguageModeling(DummyTokenizer(), context_len=1, varlen=True)
+    batch = collator([{"input_ids": [1, 2, 3, 4], "cu_seqlens": [0, 2, 4]}])
+    assert batch["cu_seqlens"].tolist() == [[0, 2, 4]]
+    assert batch["cu_seqlens"].dtype == torch.int32
+
+
+def test_original_config_and_packed_opt_in(tmp_path):
+    cfg = JobConfig()
+    base = ["--job.config_file", "flame/models/fla.toml"]
+    cfg.parse_args(base)
+    assert cfg.training.dataset_split is None
+    assert cfg.training.packed is False
+    cfg.parse_args(base + ["--training.packed"])
+    assert cfg.training.packed is True
+    path = tmp_path / "packed.toml"
+    path.write_text('[model]\nconfig = "test"\ntokenizer_path = "test"\n[training]\npacked = true\n')
+    cfg.parse_args(["--job.config_file", str(path)])
+    assert cfg.training.packed is True
+
+
+def test_old_streaming_checkpoint_error_is_actionable(tmp_path):
+    path = _json_text(tmp_path / "sample.jsonl", 3)
+    ds = build_dataset("json", data_files=path, streaming=True, seed=42)
+    dl = build_dataloader(ds, DummyTokenizer(), 0, 1, 1, 8)
+    dl.dataset.load_state_dict({"states": {"examples_iterable": {}, "epoch": 0}, "tokens": []})
+    with pytest.raises(ValueError, match="original Flame and Datasets"):
+        next(iter(dl))
+
+
+def test_resume_from_original_text_loader_state():
+    source = Dataset.from_dict({"text": ["abcdef", "ghij", "klmno"]}).to_iterable_dataset()
+    # main stores the HF cursor after the first document and the unused
+    # tokens from that document. The first window was "abcd".
+    cursor = source.shard(1, 0)
+    next(iter(cursor))
+    legacy = {"states": cursor.state_dict(), "tokens": list(b"ef")}
+    loader = build_dataloader(source, DummyTokenizer(), 0, 1, 1, 4)
+    loader.dataset.load_state_dict(legacy)
+    assert torch.cat(collect(loader, 3), dim=1).tolist() == [list(b"efghijklmnoa")]
+
+
+def test_transform_before_training_shuffle(tmp_path):
+    path = _json_text(tmp_path / "sample.jsonl", 25)
+
+    def make():
+        ds = build_dataset("json", data_files=path, streaming=True, seed=None)
+        mapped = ds.map(lambda row: {"text": "X" + row["text"]})
+        return build_dataloader(shuffle(mapped, seed=42, buffer_size=8), DummyTokenizer(), 0, 1, 1, 9)
+
+    loader = make()
+    it = iter(loader)
+    for _ in range(4):
+        assert next(it)["input_ids"][0, 0].item() == ord("X")
+    checkpoint = loader.state_dict()
+    expected = [next(it)["input_ids"] for _ in range(24)]
+    resumed = make()
+    resumed.load_state_dict(checkpoint)
+    _assert_equal_sequences(collect(resumed, len(expected)), expected)

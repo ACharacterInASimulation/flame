@@ -42,6 +42,7 @@ setup(
         'transformers>=4.45.0',
         'triton>=3.0',
         'datasets>=3.3.0',
+        'pyarrow>=15',
         'einops',
         'ninja',
         'wandb',

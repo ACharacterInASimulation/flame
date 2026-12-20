@@ -29,7 +29,7 @@ from torchtitan.tools.logging import init_logger, logger
 from torchtitan.tools.profiling import maybe_enable_memory_snapshot, maybe_enable_profiling
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-import custom_models
+import custom_models  # noqa: F401  Register custom models before loading the config.
 from flame.components.checkpoint import TrainState
 from flame.config_manager import JobConfig
 from flame.data import build_dataloader, build_dataset
@@ -146,12 +146,7 @@ def main(job_config: JobConfig):
         model_max_length=int(1e10),
     )
     logger.info(f"{tokenizer}")
-    logger.info(
-        f"Loading dataset {job_config.training.dataset}"
-        f":{job_config.training.dataset_name}"
-        if job_config.training.dataset_name is not None
-        else ""
-    )
+    logger.info(f"Loading dataset {job_config.training.dataset} split {job_config.training.dataset_split or 'train'}")
     dataset = build_dataset(
         dataset=job_config.training.dataset,
         dataset_name=job_config.training.dataset_name,
@@ -178,6 +173,8 @@ def main(job_config: JobConfig):
         num_workers=job_config.training.num_workers,
         pin_memory=job_config.training.pin_memory,
         persistent_workers=job_config.training.persistent_workers,
+        prefetch_factor=job_config.training.prefetch_factor,
+        packed=job_config.training.packed,
         snapshot_every_n_steps=job_config.checkpoint.interval,
     )
 
