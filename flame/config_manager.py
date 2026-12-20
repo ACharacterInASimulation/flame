@@ -306,7 +306,7 @@ class JobConfig:
         self.parser.add_argument(
             "--training.dataset",
             default="HuggingFaceFW/fineweb-edu",
-            help="Dataset to use, with comma separated values",
+            help="Hugging Face dataset name(s), or packed_parquet / packed_bin with a local data_dir",
         )
         self.parser.add_argument(
             "--training.dataset_name",
@@ -317,6 +317,11 @@ class JobConfig:
             "--training.dataset_split",
             default=None,
             help="Dataset split to use, with comma separated values if provided",
+        )
+        self.parser.add_argument(
+            "--training.packed",
+            action="store_true",
+            help="Use fixed-length input_ids from a Hugging Face dataset instead of tokenizing text.",
         )
         self.parser.add_argument(
             "--training.data_dir",
@@ -343,6 +348,16 @@ class JobConfig:
             type=int,
             default=32,
             help="Number of subprocesses to use for data loading. 0 means that the data will be loaded in the main process.",
+        )
+        self.parser.add_argument(
+            "--training.pin_memory",
+            action="store_true",
+            help="Pin batches in host memory for transfer to the device.",
+        )
+        self.parser.add_argument(
+            "--training.persistent_workers",
+            action="store_true",
+            help="Keep worker processes alive between DataLoader iterations.",
         )
         self.parser.add_argument(
             "--training.prefetch_factor",
@@ -631,7 +646,7 @@ class JobConfig:
                 This feature allows users to load an initial checkpoint from a different folder and
                 continue training, saving new checkpoints to the specified folder without affecting
                 the existing ones.
-            
+
                 Note that the path should contain the full path to the checkpoint folder,
                 including the step number, if any; for example,
                 "//pre_train/checkpoints/llama3/llama3_8b/step_10000".
@@ -643,7 +658,7 @@ class JobConfig:
             help="""
                 This option specifies if only the model weights should be loaded during the initial
                 checkpoint load. The option is only used when `initial_load_path` is specified, and
-                only applies to a model_weights_only checkpoint. Loading a periodic checkpoint 
+                only applies to a model_weights_only checkpoint. Loading a periodic checkpoint
                 may lead to unexpected behavior if this option is set to True.
                 If False, the checkpoint at `initial_load_path` is treated as a standard training
                 checkpoint, including optimizer and training states.
