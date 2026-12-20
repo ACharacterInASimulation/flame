@@ -8,6 +8,10 @@
 
 Welcome to 🔥 `flame`, a minimal and efficient framework built on `torchtitan` for language models with blazing efficiency.
 
+**Research project** · [Depth-adaptive Prefix-LM with Attention Residuals](experiments/prefix_lm/README.md)
+includes the proposed model, experiment configs and [per-exit FLOP tables](experiments/prefix_lm/tables/README.md).
+Model training is still at the design stage.
+
 **Feature Highlights:**
 
 - 🚀 Minimal, easy-to-use, extensible training framework

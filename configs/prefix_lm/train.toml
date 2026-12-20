@@ -1,0 +1,74 @@
+# Proposed GPT-2 recipe. Requires the planned custom_models.prefix_lm registration.
+# The study planner will set a fresh dump folder and a resolved JSON per run.
+[job]
+description = "Prefix-LM GPT-2 | joint exits | Full AttnRes"
+dump_folder = "exp/prefix_lm/full/joint/seed42/main"
+print_args = true
+
+[model]
+name = "fla"
+config = "configs/prefix_lm/gpt2_small.json"
+tokenizer_path = "openai-community/gpt2"
+
+[training]
+dataset = "HuggingFaceFW/fineweb-edu"
+dataset_name = "sample-100BT"
+dataset_split = "train[20000:]"
+streaming = false
+num_workers = 4
+seq_len = 1024
+context_len = 1024
+varlen = false
+seed = 42
+batch_size = 4
+gradient_accumulation_steps = 8
+data_parallel_replicate_degree = 8
+data_parallel_shard_degree = 1
+tensor_parallel_degree = 1
+disable_loss_parallel = true
+mixed_precision_param = "bfloat16"
+mixed_precision_reduce = "float32"
+compile = false
+max_norm = 1.0
+skip_nan_inf = false
+# 4 x 8 x 8 x 1024 = 262,144 input tokens per update.
+steps = 76294
+
+[optimizer]
+name = "AdamW"
+# Provisional until the original GPT-2 run metadata is available.
+lr = 0.0003
+beta1 = 0.9
+beta2 = 0.95
+eps = 1e-8
+weight_decay = 0.1
+
+[lr_scheduler]
+warmup_steps = 500
+decay_ratio = 0.1
+decay_type = "linear"
+lr_min = 0.0
+
+[checkpoint]
+enable_checkpoint = true
+folder = "checkpoint"
+# All three stable-phase branch points are multiples of 8583.
+interval = 8583
+keep_latest_k = 0
+last_save_model_weights_only = false
+initial_load_model_weights_only = false
+async_mode = "disabled"
+
+[experimental]
+context_parallel_degree = 1
+pipeline_parallel_degree = 1
+
+[activation_checkpoint]
+mode = "none"
+
+[metrics]
+log_freq = 10
+enable_wandb = false
+
+[profiling]
+enable_profiling = false

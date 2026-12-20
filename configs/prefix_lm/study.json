@@ -1,0 +1,80 @@
+{
+    "model": "gpt2_small.json",
+    "job": "train.toml",
+    "residuals": {
+        "add": {"residual_mode": "add", "attnres_group_sublayers": null},
+        "full": {"residual_mode": "attnres", "attnres_group_sublayers": 1},
+        "block6": {"residual_mode": "attnres", "attnres_group_sublayers": 6}
+    },
+    "arms": {
+        "static": {"widths": "each", "depths": "each"},
+        "width": {"widths": "all", "depths": "max"},
+        "depth": {"widths": "max", "depths": "all"},
+        "joint": {"widths": "all", "depths": "all"}
+    },
+    "initial_seed": 42,
+    "confirmation_seeds": [43, 44],
+    "validation_split": "train[:10000]",
+    "test_split": "train[10000:20000]",
+    "budgets": [
+        {"target_tokens": 2500000000, "steps": 9537, "fork_after_step": 8583},
+        {"target_tokens": 5000000000, "steps": 19073, "fork_after_step": 17166},
+        {"target_tokens": 10000000000, "steps": 38147, "fork_after_step": 34332},
+        {"target_tokens": 20000000000, "steps": 76294, "fork_after_step": null}
+    ],
+    "cost": {
+        "context_tokens": 1024,
+        "kv_bytes_per_element": 2,
+        "primary": "total_flops",
+        "secondary": ["body_flops", "active_nonembedding_params", "decode_flops", "decode_ms", "kv_bytes_per_token"]
+    },
+    "experiments": {
+        "E0": {
+            "arm": "static",
+            "reference_residual": "add",
+            "new_depths": [3, 6, 9],
+            "reuse_if_compatible_else_train": [12],
+            "lr_probe": {"width": 6, "depth": 3, "peak_lr_multiplier": 2.0}
+        },
+        "E1": {
+            "compare": ["static", "width"],
+            "interpolation": "linear_in_cost_within_depth",
+            "extrapolate": false
+        },
+        "E2a": {
+            "arm": "width",
+            "target_tokens": [2500000000, 20000000000],
+            "metrics": ["angle", "update_norm", "logit_lens_ce", "depth_weight_entropy"]
+        },
+        "E2b": {
+            "target_tokens": 20000000000,
+            "width": 1,
+            "depth": 12,
+            "backbones": ["slimmable", "prefix_lm"],
+            "lift": [64, 128, 768],
+            "control": [64, 832, 64],
+            "bias": false,
+            "trainable": "adapter_only"
+        },
+        "E3": {
+            "arms": ["width", "depth", "joint"],
+            "loss_type": "cross_entropy",
+            "residuals": ["add", "full"],
+            "optional_residuals": ["block6"],
+            "provisional_min_recovery_fraction": 0.5,
+            "provisional_max_width_regression_nats": 0.01
+        },
+        "E4": {
+            "arm": "joint",
+            "target_tokens": 20000000000,
+            "frontiers": ["total_flops", "decode_ms"],
+            "max_selected_exits": 4
+        }
+    },
+    "attnres_pilot": {
+        "arms": ["width", "joint"],
+        "residuals": ["add", "full", "block6"],
+        "target_tokens": 2500000000,
+        "paired_static_shapes": [[1, 12], [3, 3], [6, 12], [12, 12]]
+    }
+}
