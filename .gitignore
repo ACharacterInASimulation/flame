@@ -6,6 +6,9 @@ data
 
 # bash scripts
 *.sh
+!experiments/prefix_lm/run_depth.sh
+!experiments/prefix_lm/width_tuning/run_w64_d*.sh
+!experiments/prefix_lm/width_tuning/run_w64_pool.sh
 
 # docs
 docs/_build
