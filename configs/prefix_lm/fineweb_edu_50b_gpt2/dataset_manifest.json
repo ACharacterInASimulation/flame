@@ -1,0 +1,20 @@
+{
+  "source": "karpathy/fineweb-edu-100B-gpt2-token-shards",
+  "revision": "a33f75d78c7f74236fb03754ec1eb3cc77507d64",
+  "original_dataset": "HuggingFaceFW/fineweb-edu",
+  "subset": "sample-100BT",
+  "format": "headerless little-endian uint16, contiguous GPT-2 tokens",
+  "tokenizer": "tiktoken/gpt2",
+  "vocab_size": 50257,
+  "eos_token_id": 50256,
+  "train_tokens": 50000000000,
+  "val_tokens": 99989538,
+  "train_file": "train.bin",
+  "train_sha256": "9ee6a001e6691f7c7ab5101e55908195fa7288a2d14b2db6c7afe3c77ee683b5",
+  "val_file": "val.bin",
+  "val_sha256": "dd2ce354ea3d735fe94db977ea4b88392f5d8f45951b6e2c4ac2fe7cd9589187",
+  "validation_source_skip": 1,
+  "training_source_skip": 5954,
+  "source_files": "sources.json",
+  "source_slices": "receipts/"
+}

@@ -3,6 +3,7 @@ test.py
 
 # data files
 data
+/datasets/fineweb_edu_50b_gpt2/
 
 # bash scripts
 *.sh
