@@ -1,12 +1,16 @@
 """Exercise stage transitions with synthetic results only."""
+import hashlib
 import json
 import math
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import torch
 
+from experiments.prefix_lm.width_tuning import pool
 from experiments.prefix_lm.width_tuning import sweep as plan
 
 
@@ -44,8 +48,8 @@ def test_shell_dry_runs_are_read_only(tmp_path, depth):
         assert f"Depth {depth} waits for depth 6" in proc.stdout
 
 
-def test_run_resume_transfer_and_fingerprint_guard(tmp_path, monkeypatch):
-    args = SimpleNamespace(root=tmp_path, data=tmp_path, depth=6, index=None, run=True, stage="all")
+@pytest.fixture
+def simulated_training(monkeypatch):
     calls = []
 
     def fake_training(cmd, **kwargs):
@@ -65,15 +69,22 @@ def test_run_resume_transfer_and_fingerprint_guard(tmp_path, monkeypatch):
                     rope_theta=10000.0, cuda_graph=True,
                     bf16_reduced_precision_reduction=False, deterministic=True, validation_targets=33521664,
                     attention_backend="flash_attn", validation_subset="full", input_tokens=9537 * 262144,
-                    optimizer=dict(weight_decay=wd, beta1=0.9, beta2=0.95, eps=1e-8), manifest_sha256="man",
-                    val_sha256="val", schedule={}, max_norm=1.0, flash_attn_version="2.8", torch="2",
-                    init_sha256=str(std))
+                    optimizer=dict(weight_decay=wd, beta1=0.9, beta2=0.95, eps=1e-8),
+                    manifest_sha256=hashlib.sha256(plan.E0_MANIFEST.read_bytes()).hexdigest(),
+                    val_sha256=plan.E0_VALIDATION, schedule={}, max_norm=1.0, flash_attn_version="2.8",
+                    torch=torch.__version__, init_sha256=str(std))
         (path / "trial.json").write_text(json.dumps(meta))
         loss = 4.0 + abs(lr - 0.002) + abs(wd - 0.1) + abs(std - 0.04)
-        result = dict(validation_ce=loss, step=9537, train_sha256="training")
+        result = dict(validation_ce=loss, step=9537, train_sha256=plan.E0_TRAIN)
         (path / "result.json").write_text(json.dumps(result))
 
     monkeypatch.setattr(plan.subprocess, "run", fake_training)
+    return calls
+
+
+def test_run_resume_transfer_and_fingerprint_guard(tmp_path, simulated_training):
+    calls = simulated_training
+    args = SimpleNamespace(root=tmp_path, data=tmp_path, depth=6, index=None, run=True, stage="all")
     directory = tmp_path / "w64_d6"
     (directory / "A01").mkdir(parents=True)
     (directory / "A01" / "resume.pt").touch()
@@ -98,3 +109,33 @@ def test_run_resume_transfer_and_fingerprint_guard(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Complete depth 6"):
         plan.sweep(args, 6, {})
     assert len(calls) == 35
+
+
+def test_external_reference_is_read_only_and_checks_data_before_dispatch(tmp_path, monkeypatch, simulated_training):
+    source = tmp_path / "original"
+    plan.sweep(SimpleNamespace(root=source, data=Path("/original/data"), depth=6, index=None, run=True, stage="all"), 6, {})
+    args = SimpleNamespace(root=tmp_path / "new", reference_root=source, data=tmp_path, depths=[3],
+                           stage="A", gpus=3, run=True)
+    (tmp_path / "dataset_manifest.json").write_bytes(plan.E0_MANIFEST.read_bytes())
+    monkeypatch.setattr(pool, "devices", lambda *_: ["0", "1", "2"])
+    monkeypatch.setitem(sys.modules, "flash_attn", SimpleNamespace(__version__="2.8"))
+    events = []
+    monkeypatch.setattr(plan, "check_data", lambda data: events.append(data))
+    monkeypatch.setattr(pool, "dispatch", lambda *a: events.append(a[-1]))
+    before = {p: p.stat().st_mtime_ns for p in source.rglob("*")}
+    pool.launch(args)
+    assert events == [tmp_path, plan.Trial(0.002, 0.1, 0.04)]
+    assert before == {p: p.stat().st_mtime_ns for p in source.rglob("*")}
+    assert len(simulated_training) == 35
+    events.clear()
+    result = source / "w64_d6/A02/result.json"
+    result.write_text(json.dumps(dict(json.loads(result.read_text()), train_sha256="different")))
+    with pytest.raises(ValueError, match="sampling order"):
+        pool.launch(args)
+    result.unlink()
+    with pytest.raises(ValueError, match="Complete depth 6"):
+        pool.launch(args)
+    args.root = source
+    with pytest.raises(ValueError, match="separate output"):
+        pool.launch(args)
+    assert not events

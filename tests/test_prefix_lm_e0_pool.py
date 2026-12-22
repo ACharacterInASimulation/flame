@@ -55,7 +55,7 @@ def test_pool_lock_and_array_workers(tmp_path):
 
 def test_queue_refills_recovers_and_transfers_across_depths(tmp_path, monkeypatch):
     args = argparse.Namespace(root=tmp_path / "out", data=tmp_path, depths=[6, 3, 9, 12],
-                              stage="all", gpus=None, run=True)
+                              stage="all", gpus=None, run=True, reference_root=None)
     (tmp_path / "dataset_manifest.json").write_text("{}")
     live = set()
     started = []

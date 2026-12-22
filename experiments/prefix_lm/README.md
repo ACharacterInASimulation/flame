@@ -12,7 +12,18 @@ experiments/prefix_lm/width_tuning/run_w64_pool.sh --run
 
 Omit `--run` to preview pending trials. Repeat the command to resume from saved checkpoints. To run all four depths, append `--depths 6 3 9 12`. The six-layer result sets the search centers for the remaining depths.
 
-The [trainer](tune_depth.py) expects GPT-2-tokenized FineWeb-Edu at `../yoco-flame/datasets/fineweb_edu_50b_gpt2` by default. Use `--data` for a different location. The [sweep](width_tuning/sweep.py) writes the selected configuration to `exp/prefix_lm/e0_rope/w64_d<L>/best.json` for each depth $L$.
+The [sweep](width_tuning/sweep.py) writes each selection to `exp/prefix_lm/e0_rope/w64_d<L>/best.json`. To run a later depth from another checkout, point `--reference-root` at the directory containing the completed `w64_d6/` and use a separate `--root` for new results.
+
+## Dataset
+
+Reuse an existing corpus by passing `--data` to the launcher. The [trainer](tune_depth.py) needs `train.bin`, `val.bin` and `dataset_manifest.json`. The launcher looks in `datasets/fineweb_edu_50b_gpt2` first, then in the sibling `yoco-flame/datasets/fineweb_edu_50b_gpt2`.
+
+For a fresh checkout, the [builder](prepare_data.py) downloads the [pinned shards](../../configs/prefix_lm/fineweb_edu_50b_gpt2/sources.json) and writes about 100.2 GB to the local dataset directory. Repeat the first command to resume. The second command replays the exact training and validation samples on CPU.
+
+```bash
+python experiments/prefix_lm/prepare_data.py
+experiments/prefix_lm/width_tuning/run_w64_pool.sh --check-data
+```
 
 ## Search
 
@@ -61,7 +72,8 @@ At $L=6$, $r=1$ and $\sigma=0.02$, the stored FFN down std is 0.04. Its effectiv
 - **Token and position embeddings.** E0 ties the token embeddings and output weights and initializes them with standard deviation 0.02, following [GPT-2](https://github.com/openai/gpt-2/blob/master/src/model.py#L137-L142). It uses split-half RoPE on Q and K with base 10,000 and no learned position table.
 - **Depth initialization.** Apply the GPT-2-inspired inverse-square-root rule to the two residual output weights relative to six layers. This gives $g_6=1$. There is no additional absolute $1/\sqrt{2L}$ factor. The coefficient on each residual update stays 1. The `init_reference_depth` field only controls initialization.
 - **Width adaptation.** `mu_elastic_hidden` separately enables the hidden-layer rule from [ShellElastic Table 1](https://arxiv.org/pdf/2610.15124#page=4), including the FFN expansion and row optimizer. The tied head, ordinary Gaussian draws, decay on gains and biases, and width-64 reference are local choices. The original proxy was [width 128](https://github.com/jincan333/ShellElastic/blob/9ef0d599b1a0ead016a36e03834e184ebc5e8bc0/configs/paper/proxy/standalone_d128.yaml). Transfer from width 64 remains unverified.
-- **Data.** The trainer reads the contiguous GPT-2-tokenized FineWeb-Edu stream. It treats each 1,024-token window as one causal sequence, allowing attention across EOS within a window. The model also supports isolated packed documents when offsets are supplied. The binary stream here has no explicit document offsets.
-- **Optimizer and budget.** Each update processes 64 microbatches of four windows, totaling 262,144 input tokens and 261,888 shifted targets. Use 9,537 updates or 2,500,067,328 input tokens, 500 warmup steps and a final 954-step linear cooldown. AdamW uses $(0.9,0.95)$, epsilon $10^{-8}$ and global clipping at 1. Score the first 32,768 validation windows, with 33,521,664 targets. Keep the test range separate.
+- **Corpus.** E0 uses FineWeb-Edu `sample-100BT` from [Karpathy’s GPT-2 shards](https://huggingface.co/datasets/karpathy/fineweb-edu-100B-gpt2-token-shards/tree/a33f75d78c7f74236fb03754ec1eb3cc77507d64). The [manifest](../../configs/prefix_lm/fineweb_edu_50b_gpt2/dataset_manifest.json) pins the revision, offsets and file hashes. After removing shard headers, skip the first 5,954 training tokens and retain the next 50 billion. Skip the first validation token and retain 99,989,538 tokens. Each 1,024-token window permits attention across EOS.
+- **Sampling.** PyTorch initializes weights with seed 45. The [packed loader](../../flame/packed.py) uses NumPy `default_rng(45)` to shuffle blocks of 1,024 windows once, preserving order within each block. Each update interleaves four fixed partitions in accumulation order. Trial index, depth and worker count leave the data order unchanged. Validation uses the first 32,768 windows in file order.
+- **Optimizer and budget.** Each update processes 64 microbatches of four windows, totaling 262,144 input tokens and 261,888 shifted targets. Use 9,537 updates or 2,500,067,328 input tokens, 500 warmup steps and a final 954-step linear cooldown. AdamW uses $(0.9,0.95)$, epsilon $10^{-8}$ and global clipping at 1. Validation covers 33,521,664 targets.
 - **Cooldown convention.** TorchTitan uses the peak LR on update 8,584, then decreases it linearly to $\eta/954$ on update 9,537. The scheduler reaches zero immediately after that update.
 - **Precision.** Use FP32 parameters, BF16 autocast, deterministic external FlashAttention, FLA rotary and fused single-exit CE, compiled blocks and CUDA graph replay. [Reduced-precision BF16 GEMM reductions](https://docs.pytorch.org/docs/2.15/notes/numerical_accuracy.html#reduced-precision-reduction-for-fp16-and-bf16-gemms) are disabled in E0. All trials use compiled evaluation.

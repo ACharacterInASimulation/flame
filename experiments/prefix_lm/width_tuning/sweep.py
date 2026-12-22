@@ -1,5 +1,6 @@
 """Plan or run the one-seed E0 search at width 64. An invocation without --run only reads files."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -12,6 +13,31 @@ from pathlib import Path
 SEED = 45
 STEPS = 9537
 DECAYS = (0.01, math.sqrt(0.001), 0.1)
+
+# The loader hashes int32 windows in consumption order. The manifest hashes the raw uint16 files.
+REPO = Path(__file__).resolve().parents[3]
+CORPUS = "fineweb_edu_50b_gpt2"
+E0_MANIFEST = REPO / "configs/prefix_lm" / CORPUS / "dataset_manifest.json"
+E0_VALIDATION = "f3f3b35bcf2fca0bfbed2cbb9acb1f01ae570f38e9c90ee92746ac1c3923b46f"
+E0_TRAIN = "a88845a8d3c79d4a778907e3384987508ae627a2ced794d9bcc4618e02b1005e"
+
+
+def check_data(directory):
+    """Replay the complete E0 sample on CPU, including the same loader partitions as training."""
+    if (directory / "dataset_manifest.json").read_bytes() != E0_MANIFEST.read_bytes():
+        raise ValueError("Dataset manifest differs from the pinned E0 corpus")
+    from experiments.prefix_lm import tune_depth as trainer
+
+    val = trainer.validation_batches(directory / "val.bin", full=True)
+    if hashlib.sha256(val.numpy()).hexdigest() != E0_VALIDATION:
+        raise ValueError("Validation windows differ from E0")
+    digest = ""
+    for chunk in trainer.train_chunks(directory, SEED, STEPS):
+        for host in chunk:
+            digest = trainer.update_digest(digest, host)
+    if digest != E0_TRAIN:
+        raise ValueError("Training tokens or sampling order differ from E0")
+    print(f"Verified E0 validation windows and {STEPS} updates at seed {SEED}. train_sha256={digest}", flush=True)
 
 
 @dataclass(frozen=True, order=True)
@@ -78,21 +104,31 @@ def score(path, t, depth, data, fingerprints):
     meta = json.loads((path / "trial.json").read_text())
     result = json.loads((path / "result.json").read_text())
     expected = dict(width=1, depth=depth, seed=SEED, e0=True, individual=True, steps=STEPS,
-                    lr=t.lr, row_init_std=t.std, data=str(data), residual="add", scale=1.0,
+                    lr=t.lr, row_init_std=t.std, residual="add", scale=1.0,
                     init_reference_depth=6, embedding_std=0.02, mu_elastic_hidden=True, position_embedding_type="rope",
                     rope_theta=10000.0, cuda_graph=True, attention_backend="flash_attn",
                     bf16_reduced_precision_reduction=False, deterministic=True, validation_targets=33521664,
                     validation_subset="full", input_tokens=STEPS * 262144)
+    if data is None:
+        # An external reference has its own mount point. Require the exact E0 stream instead.
+        expected.update(manifest_sha256=hashlib.sha256(E0_MANIFEST.read_bytes()).hexdigest(), val_sha256=E0_VALIDATION)
+        if result.get("train_sha256") != E0_TRAIN:
+            raise ValueError(f"Different training tokens or sampling order in {path}")
+    else:
+        expected["data"] = str(data)
     if any(meta.get(k) != v for k, v in expected.items()) or meta["optimizer"]["weight_decay"] != t.wd:
         raise ValueError(f"Incompatible trial in {path}. Use a fresh --root if the search changed")
     ce = result["validation_ce"]
     if result["step"] != STEPS or not math.isfinite(ce) or not result["train_sha256"]:
         raise ValueError(f"Invalid endpoint in {path}")
+    runtime = (meta["flash_attn_version"], meta["torch"])
+    if runtime != fingerprints.setdefault("runtime", runtime):
+        raise ValueError(f"Different FlashAttention or PyTorch version in {path}")
     shared = (meta["manifest_sha256"], meta["val_sha256"], result["train_sha256"], meta["schedule"],
               meta["optimizer"]["beta1"], meta["optimizer"]["beta2"], meta["optimizer"]["eps"],
-              meta["max_norm"], meta["flash_attn_version"], meta["torch"])
+              meta["max_norm"])
     if shared != fingerprints.setdefault("recipe", shared):
-        raise ValueError(f"Different dataset, schedule, optimizer, library versions or token order in {path}")
+        raise ValueError(f"Different dataset, schedule, optimizer or token order in {path}")
     key = (depth, t.std)
     if meta["init_sha256"] != fingerprints.setdefault(key, meta["init_sha256"]):
         raise ValueError(f"Unmatched initialization at fixed depth and std in {path}")
@@ -166,7 +202,10 @@ def sweep(args, depth, fingerprints, reference=None, *, queue=None):
 def parse_options(parser):
     parser.add_argument("--stage", choices=("A", "B", "C", "all"), default="all")
     parser.add_argument("--run", action="store_true", help="Execute missing trials and resume paused ones")
-    parser.add_argument("--data", type=Path, default=Path("../yoco-flame/datasets/fineweb_edu_50b_gpt2"))
+    local = REPO / "datasets" / CORPUS
+    shared = REPO.parent / "yoco-flame/datasets" / CORPUS
+    default_data = shared if not (local / "dataset_manifest.json").exists() and shared.is_dir() else local
+    parser.add_argument("--data", type=Path, default=default_data)
     parser.add_argument("--root", type=Path, default=Path("exp/prefix_lm/e0_rope"))
     args = parser.parse_args()
     args.data = args.data.resolve()

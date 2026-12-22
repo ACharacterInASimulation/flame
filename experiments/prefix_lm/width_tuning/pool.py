@@ -8,6 +8,7 @@ import time
 from collections import deque
 from contextlib import nullcontext
 from datetime import datetime
+from pathlib import Path
 
 from . import sweep as plan
 
@@ -131,6 +132,13 @@ def dispatch(args, depths, gpus, fingerprints, lock, reference=None):
 
 
 def launch(args):
+    source = args.reference_root
+    if source is not None:
+        source = source.resolve()
+        if 6 in args.depths or source == args.root.resolve():
+            raise ValueError("Use --reference-root with a separate output root and depths 3, 9 or 12")
+        if not (source / "w64_d6").is_dir():
+            raise ValueError("Expected a w64_d6 directory under --reference-root")
     gpus = devices(args.gpus, args.run)
     print(f"{'Run' if args.run else 'Preview'} with {len(gpus)} GPU workers {gpus}", flush=True)
     if args.run and not (args.data / "dataset_manifest.json").is_file():
@@ -143,12 +151,22 @@ def launch(args):
         if others:
             # Require the complete A/B/C selection, even if this invocation only requested stage A.
             anchor = argparse.Namespace(**(vars(args) | dict(depth=others[0], index=None, run=False)))
+            if source is not None:
+                anchor.root = source
+                anchor.data = None
             reference = plan.sweep(anchor, 6, fingerprints)
             if reference is None:
                 if args.run and 6 not in args.depths:
                     raise ValueError("Complete depth 6 first")
                 print(f"Depths {others} wait for depth 6 to finish stages A, B and C")
                 return
+            if source is not None and args.run:
+                import flash_attn
+                import torch
+
+                if (flash_attn.__version__, torch.__version__) != fingerprints["runtime"]:
+                    raise ValueError("Match the FlashAttention and PyTorch versions of the six-layer reference")
+                plan.check_data(args.data)
             dispatch(args, others, gpus, fingerprints, lock, reference)
 
 
@@ -161,9 +179,16 @@ def main():
     parser.add_argument("--depths", "--depth", nargs="+", type=int, choices=(3, 6, 9, 12), default=[6],
                         help="Depths sharing this pool. Depth 6 runs first if requested")
     parser.add_argument("--gpus", type=int, help="Cap the number of workers. Default uses all visible GPUs")
+    parser.add_argument("--reference-root", type=Path, help="Read a completed w64_d6 sweep from a separate results root")
+    parser.add_argument("--check-data", action="store_true", help="Verify the E0 token stream on CPU and exit")
     args = plan.parse_options(parser)
+    if args.check_data and args.run:
+        parser.error("--check-data runs separately from training")
     signal.signal(signal.SIGTERM, stop)
     try:
+        if args.check_data:
+            plan.check_data(args.data)
+            return
         launch(args)
     except KeyboardInterrupt:
         parser.exit(130, "Stopped. Run the same command to resume saved checkpoints.\n")

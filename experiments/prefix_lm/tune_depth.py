@@ -149,13 +149,18 @@ def trial_data(directory, seed, steps, confirm=False):
     return train, val
 
 
+def update_digest(digest, host):
+    """Chain the int32 token IDs of one optimizer update in training order."""
+    h = hashlib.sha256(bytes.fromhex(digest))
+    h.update(host.numpy())
+    return h.hexdigest()
+
+
 def stream_batches(directory, seed, steps, start, digest):
     """Hash one update at a time so a resumed stream keeps the same fingerprint."""
     for chunk in train_chunks(directory, seed, steps, start):
         for host, device in zip(chunk, chunk.cuda(), strict=True):
-            h = hashlib.sha256(bytes.fromhex(digest))
-            h.update(host.numpy())
-            digest = h.hexdigest()
+            digest = update_digest(digest, host)
             yield device, digest
 
 
