@@ -34,7 +34,29 @@
             "reference_residual": "add",
             "new_depths": [3, 6, 9],
             "reuse_if_compatible_else_train": [12],
-            "lr_probe": {"width": 6, "depth": 3, "peak_lr_multiplier": 2.0}
+            "lr_probe": {
+                "width": 6,
+                "depth": 3,
+                "steps": 384,
+                "peak_lrs": [0.0003, 0.0006, 0.0012, 0.0017, 0.0024, 0.0028, 0.0031, 0.0034, 0.0037, 0.0041, 0.0048, 0.0068],
+                "short_run_winner": 0.0037,
+                "confirmation_lrs": [0.0037, 0.0041],
+                "confirmation_steps": 1144,
+                "one_billion": {
+                    "steps": 3815,
+                    "peak_lrs": [0.0037, 0.0041],
+                    "depths": [3, 6],
+                    "unscaled_control_depths": [6],
+                    "validation_subset": "confirmation",
+                    "checkpoint_interval": 256,
+                    "save_final": true
+                },
+                "attnres_screen_lrs": [0.0024, 0.0034, 0.0037, 0.0041],
+                "transfer_check_lrs": [0.0024, 0.0034],
+                "transfer_check_depth": 6,
+                "preln": {"completep_base_depth": 3},
+                "attnres": {"completep_base_depth": null}
+            }
         },
         "E1": {
             "compare": ["static", "width"],
