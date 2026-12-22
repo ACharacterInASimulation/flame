@@ -1,5 +1,3 @@
-# Proposed GPT-2 recipe. Requires the planned custom_models.prefix_lm registration.
-# The study planner will set a fresh dump folder and a resolved JSON per run.
 [job]
 description = "Prefix-LM GPT-2 | joint exits | Full AttnRes"
 dump_folder = "exp/prefix_lm/full/joint/seed42/main"
@@ -28,7 +26,7 @@ tensor_parallel_degree = 1
 disable_loss_parallel = true
 mixed_precision_param = "bfloat16"
 mixed_precision_reduce = "float32"
-compile = false
+compile = true
 max_norm = 1.0
 skip_nan_inf = false
 # 4 x 8 x 8 x 1024 = 262,144 input tokens per update.

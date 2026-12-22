@@ -10,12 +10,14 @@ from torchtitan.tools.logging import logger
 
 def get_nparams_and_flops(model: nn.Module, model_config, seq_len: int) -> tuple[int, int]:
     nparams = sum(p.numel() for p in model.parameters())
+    if hasattr(model_config, "training_flops_per_token"):
+        return nparams, model_config.training_flops_per_token(seq_len)
     nparams_embedding = sum(
         sum(p.numel() for p in m.parameters())
         for m in model.children()
         if isinstance(m, nn.Embedding)
     )
-    
+
     if hasattr(model_config, "num_heads"):
         num_heads = model_config.num_heads
     elif hasattr(model_config, "num_attention_heads"):
@@ -24,7 +26,7 @@ def get_nparams_and_flops(model: nn.Module, model_config, seq_len: int) -> tuple
         num_heads = 1
         logger.warning("num_heads not found in model_config, defaulting to 1. ")
 
-    l, h, q, t = (
+    layers, h, q, t = (
         model_config.num_hidden_layers,
         num_heads,
         model_config.hidden_size // num_heads,
@@ -36,6 +38,6 @@ def get_nparams_and_flops(model: nn.Module, model_config, seq_len: int) -> tuple
     #    but recomputation should not be counted in calculating MFU           (+0)
     # 3. each matmul performs 1 multiplication and 1 addition                 (*2)
     # 4. we follow the convention and do not account for sparsity in causal attention
-    num_flops_per_token = 6 * (nparams - nparams_embedding) + 12 * l * h * q * t
+    num_flops_per_token = 6 * (nparams - nparams_embedding) + 12 * layers * h * q * t
 
     return nparams, num_flops_per_token

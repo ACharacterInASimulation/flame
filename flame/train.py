@@ -180,6 +180,12 @@ def main(job_config: JobConfig):
 
     logger.info(f"Loading model config from {job_config.model.config}")
     model_config = AutoConfig.from_pretrained(job_config.model.config)
+    is_prefix_lm = model_config.model_type == "prefix_lm"
+    if is_prefix_lm and (
+        parallel_dims.tp_enabled or parallel_dims.cp_enabled or parallel_dims.pp_enabled
+        or parallel_dims.dp_shard_enabled
+    ):
+        raise ValueError("Prefix-LM supports one device or replicated data parallelism. Set shard degree to 1.")
     # set the model configs from training inputs:
     # 1. norm type to decide which norm layer to use
     # 2. disable fused norm if TP is enabled
@@ -289,6 +295,9 @@ def main(job_config: JobConfig):
 
     # build optimizer after applying parallelisms to the model
     optimizers = train_spec.build_optimizers_fn(model_parts, job_config, ft_manager)
+    if is_prefix_lm and model_config.completep_base_depth is not None:
+        for optimizer in optimizers:
+            model.configure_depth_optimizer(optimizer)
     lr_schedulers = train_spec.build_lr_schedulers_fn(optimizers, job_config)
     # Post optimizer step model converters hook.
     # e.g. calculate float8 dynamic amax/scale for all-parameter for FSDP2
@@ -439,7 +448,13 @@ def main(job_config: JobConfig):
                     else None
                 )
                 if cu_seqlens is not None:
-                    position_ids = prepare_position_ids(cu_seqlens).to(torch.int32)
+                    if is_prefix_lm:
+                        # A packed row can carry a singleton batch dimension.
+                        # Prefix-LM builds reset positions with its segment mask.
+                        cu_seqlens = cu_seqlens.flatten()
+                        position_ids = None
+                    else:
+                        position_ids = prepare_position_ids(cu_seqlens).to(torch.int32)
                 else:
                     position_ids = (
                         torch.arange(0, input_ids.shape[1], device=device_type)
@@ -492,7 +507,7 @@ def main(job_config: JobConfig):
                                 labels=labels,
                                 position_ids=position_ids,
                                 cu_seqlens=cu_seqlens,
-                        )
+                            )
                         loss = (
                             output.loss
                             / job_config.training.gradient_accumulation_steps
@@ -501,6 +516,9 @@ def main(job_config: JobConfig):
 
                 losses.append(loss)
             loss = sum(losses)
+
+            if is_prefix_lm and model_config.membership_normalized_gradients:
+                model.normalize_gradients_()
 
             # clip gradients
             grad_norm = dist_utils.clip_grad_norm_(
