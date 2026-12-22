@@ -1,8 +1,10 @@
 # Experiment protocol
 
-[Project](README.md) · [Design inputs](../../configs/prefix_lm/study.json) · [Cost grid](tables/README.md)
+[Project](README.md) · [2.5B pilot](PILOT.md) · [Design inputs](../../configs/prefix_lm/study.json) · [Cost grid](tables/README.md)
 
 Use **held-out next-token cross-entropy in nats at matched total forward FLOPs** as the primary GPT-2 comparison. Lower is better. Keep training data exposure fixed. Report actual training work, body-only FLOPs, active non-embedding parameters, KV bytes and latency separately.
+
+For packed data, use the [individual training plan](INDIVIDUAL.md) for the 48 E0 models. It tests both pre-LN recipes at 12 layers and checks the peak LR at two widths. The [mixed pilot](PILOT.md) has its own six-head LR selection for width sharing and AttnRes. Keep these packed comparisons separate from the raw-data recipe below. See the [packed-data LR sweeps](DEPTH_TUNING.md) and [width transfer results](WIDTH_TRANSFER.md) for the evidence behind both plans.
 
 ## Resolve the inputs
 
@@ -36,13 +38,15 @@ The supplied draft sets the grid, GPT-2 scale, 1,024-token context, FineWeb-Edu 
 
 Run one 20B trajectory. Each smaller budget gets an independent cooldown from its last shared stable checkpoint. Set the child’s absolute final update in `training.steps`. Use `checkpoint.initial_load_path` pointing to the parent’s `checkpoint/step-<fork>` with `initial_load_model_weights_only=false` and a new output path. Restore optimizer, step, loader and scheduler progress. Preserve RNG state explicitly if needed. Check that the scheduler uses the child horizon and replays the same prefix batches as a standalone short run. The main run must continue on its own plateau. All four endpoints together cost 82,970 updates, about 21.75B input tokens. For an initial 2.5B pilot, store the pre-cooldown parent to permit extension.
 
+The [packed individual runs](INDIVIDUAL.md#first-eight-runs) implement these forks with the single-GPU [trial runner](tune_depth.py). The first eight experiments cover 2.5B and 5B. With `--individual`, the 5B command takes `--extend-from <2.5B-directory> --steps 19073` and reads the full state at update 8,583. It protects step 17,166 for a possible 10B extension.
+
 ## Decision sequence
 
 ### E0 · Does the optimal depth fall at small budgets?
 
 Train the additive triangular static grid first. The 12 widths at depths 3, 6 and 9 require 36 new runs per seed. Reuse the 12 full-depth models only after the compatibility check. A plain dense GPT-2 is an optional sanity baseline. It cannot stand in for a triangular reference.
 
-At `(k,d)=(6,3)` compare the shared LR with `2×` that rate, the `√(12/d)` prediction. Keep one common LR if the difference is within seed noise. If the scaled LR wins beyond noise, register the scaled rule for all shallow static runs before expanding the grid, retain both probe results and label the change. Hold the deep model and E3 schedule fixed.
+The [packed-data tuning study](DEPTH_TUNING.md) uses `(k,d)=(6,3)` to select candidate peak LRs. For the CompleteP series, use a common peak LR and `completep_base_depth=3` for additive pre-LN. Multiply both residual branches and block AdamW epsilon by `3 / num_hidden_layers` at fixed width. Leave the field unset for AttnRes. Test the same LR as a matched control. Check the finalists at the target duration before expanding. Keep ordinary pre-LN results separate and record the physical depth and parameterization in every run manifest.
 
 At each full-depth width budget `C(k,12)` read the exact bracketing shapes from [matches.tsv](tables/matches.tsv). Interpolate **loss**, linearly in the selected cost, between adjacent widths at the same depth. Use an exact match directly. `NA` means no bracket. Never extrapolate. Include the full-depth point itself. Track the minimizing depth and nearby discrete alternatives at all four budgets. H1 needs a reproducible shift toward shallower winners as budgets shrink, persisting at 20B. A body-only win identifies sensitivity to the classifier cost.
 

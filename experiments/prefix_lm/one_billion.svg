@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1110 594" width="1110" height="594" role="img" aria-labelledby="title desc">
+<title id="title">Learning-rate transfer and CompleteP at one billion tokens</title>
+<desc id="desc">Top panel compares ordinary pre-LN minus CompleteP cross-entropy at six layers. Positive differences favor CompleteP. Bottom panel compares cross-entropy at 0.0041 minus that at 0.0037. Negative differences favor 0.0041. The horizontal lines span the two seed results.</desc>
+<rect width="1110" height="594" fill="#f9fbfd" rx="14"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#18354d">
+<text x="30.0" y="41" font-size="24" font-weight="700" fill="#18354d" text-anchor="start">CompleteP and learning-rate transfer</text>
+<text x="30.0" y="70" font-size="15" font-weight="400" fill="#455f75" text-anchor="start">Validation cross-entropy differences in nats per target  ·  1B training tokens per run  ·  six heads</text>
+<path d="M30.0 88L1080.0 88" stroke="#d1dee9" stroke-width="1" stroke-linecap="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.5"><title>Seed 43</title><circle cx="812.00" cy="115" r="6.5"/></g>
+<text x="854.0" y="120" font-size="14" font-weight="600" fill="#2455b8" text-anchor="middle">Seed 43</text>
+<g fill="#be5319" stroke="white" stroke-width="1.5"><title>Seed 44</title><rect x="904.00" y="109" width="12" height="12" rx="1.25"/></g>
+<text x="952.0" y="120" font-size="14" font-weight="600" fill="#be5319" text-anchor="middle">Seed 44</text>
+<g fill="#006b60" stroke="white" stroke-width="1.5"><title>Mean</title><path d="M1008.00 107l8 8-8 8-8 -8z"/></g>
+<text x="1050.0" y="120" font-size="14" font-weight="600" fill="#006b60" text-anchor="middle">Mean</text>
+<text x="30.0" y="120" font-size="17" font-weight="700" fill="#18354d" text-anchor="start">CompleteP versus ordinary pre-LN at six layers</text>
+<text x="257.0" y="149" font-size="13" font-weight="500" fill="#455f75" text-anchor="start">←  Favors ordinary pre-LN</text>
+<text x="748.0" y="149" font-size="13" font-weight="500" fill="#455f75" text-anchor="end">Favors CompleteP  →</text>
+<path d="M257.0 162L257.0 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="257.0" y="274" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">−0.020</text>
+<path d="M318.4 162L318.4 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M379.8 162L379.8 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="379.8" y="274" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">−0.010</text>
+<path d="M441.1 162L441.1 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M502.5 162L502.5 254" stroke="#638098" stroke-width="1.8" stroke-linecap="round"/>
+<text x="502.5" y="274" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">0</text>
+<path d="M563.9 162L563.9 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M625.2 162L625.2 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="625.2" y="274" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">+0.010</text>
+<path d="M686.6 162L686.6 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M748.0 162L748.0 254" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="748.0" y="274" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">+0.020</text>
+<text x="30.0" y="190" font-size="15" font-weight="500" fill="#18354d" text-anchor="start">LR 0.0037</text>
+<path d="M257.0 185L748.0 185" stroke="#e2ebf1" stroke-width="1" stroke-linecap="round"/>
+<path d="M521.6 180L432.9 190" stroke="#97a9be" stroke-width="3" stroke-linecap="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.5"><title>Seed 43 · LR 0.0037 · +0.00156</title><circle cx="521.63" cy="180" r="6.5"/></g>
+<text x="844.0" y="190" font-size="15" font-weight="500" fill="#2455b8" text-anchor="middle">+0.00156</text>
+<g fill="#be5319" stroke="white" stroke-width="1.5"><title>Seed 44 · LR 0.0037 · −0.00567</title><rect x="426.90" y="184" width="12" height="12" rx="1.25"/></g>
+<text x="942.0" y="190" font-size="15" font-weight="500" fill="#be5319" text-anchor="middle">−0.00567</text>
+<g fill="#006b60" stroke="white" stroke-width="1.5"><title>Mean · LR 0.0037 · −0.00206</title><path d="M477.26 177l8 8-8 8-8 -8z"/></g>
+<text x="1040.0" y="190" font-size="15" font-weight="700" fill="#006b60" text-anchor="middle">−0.00206</text>
+<text x="30.0" y="236" font-size="15" font-weight="500" fill="#18354d" text-anchor="start">LR 0.0041</text>
+<path d="M257.0 231L748.0 231" stroke="#e2ebf1" stroke-width="1" stroke-linecap="round"/>
+<path d="M555.4 226L593.6 236" stroke="#97a9be" stroke-width="3" stroke-linecap="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.5"><title>Seed 43 · LR 0.0041 · +0.00431</title><circle cx="555.41" cy="226" r="6.5"/></g>
+<text x="844.0" y="236" font-size="15" font-weight="500" fill="#2455b8" text-anchor="middle">+0.00431</text>
+<g fill="#be5319" stroke="white" stroke-width="1.5"><title>Seed 44 · LR 0.0041 · +0.00743</title><rect x="587.65" y="230" width="12" height="12" rx="1.25"/></g>
+<text x="942.0" y="236" font-size="15" font-weight="500" fill="#be5319" text-anchor="middle">+0.00743</text>
+<g fill="#006b60" stroke="white" stroke-width="1.5"><title>Mean · LR 0.0041 · +0.00587</title><path d="M574.53 223l8 8-8 8-8 -8z"/></g>
+<text x="1040.0" y="236" font-size="15" font-weight="700" fill="#006b60" text-anchor="middle">+0.00587</text>
+<path d="M30.0 290L1080.0 290" stroke="#d1dee9" stroke-width="1" stroke-linecap="round"/>
+<text x="30.0" y="320" font-size="17" font-weight="700" fill="#18354d" text-anchor="start">Effect of the peak learning rate</text>
+<text x="257.0" y="349" font-size="13" font-weight="500" fill="#455f75" text-anchor="start">←  Favors 0.0041</text>
+<text x="748.0" y="349" font-size="13" font-weight="500" fill="#455f75" text-anchor="end">Favors 0.0037  →</text>
+<path d="M257.0 362L257.0 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="257.0" y="520" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">−0.020</text>
+<path d="M318.4 362L318.4 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M379.8 362L379.8 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="379.8" y="520" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">−0.010</text>
+<path d="M441.1 362L441.1 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M502.5 362L502.5 500" stroke="#638098" stroke-width="1.8" stroke-linecap="round"/>
+<text x="502.5" y="520" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">0</text>
+<path d="M563.9 362L563.9 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M625.2 362L625.2 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="625.2" y="520" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">+0.010</text>
+<path d="M686.6 362L686.6 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<path d="M748.0 362L748.0 500" stroke="#d8e4ed" stroke-width="1" stroke-linecap="round"/>
+<text x="748.0" y="520" font-size="13" font-weight="400" fill="#455f75" text-anchor="middle">+0.020</text>
+<text x="30.0" y="390" font-size="15" font-weight="500" fill="#18354d" text-anchor="start">3 layers · baseline</text>
+<path d="M257.0 385L748.0 385" stroke="#e2ebf1" stroke-width="1" stroke-linecap="round"/>
+<path d="M519.8 380L311.9 390" stroke="#97a9be" stroke-width="3" stroke-linecap="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.5"><title>Seed 43 · 3 layers · baseline · +0.00141</title><circle cx="519.80" cy="380" r="6.5"/></g>
+<text x="844.0" y="390" font-size="15" font-weight="500" fill="#2455b8" text-anchor="middle">+0.00141</text>
+<g fill="#be5319" stroke="white" stroke-width="1.5"><title>Seed 44 · 3 layers · baseline · −0.01553</title><rect x="305.88" y="384" width="12" height="12" rx="1.25"/></g>
+<text x="942.0" y="390" font-size="15" font-weight="500" fill="#be5319" text-anchor="middle">−0.01553</text>
+<g fill="#006b60" stroke="white" stroke-width="1.5"><title>Mean · 3 layers · baseline · −0.00706</title><path d="M415.84 377l8 8-8 8-8 -8z"/></g>
+<text x="1040.0" y="390" font-size="15" font-weight="700" fill="#006b60" text-anchor="middle">−0.00706</text>
+<text x="30.0" y="436" font-size="15" font-weight="500" fill="#18354d" text-anchor="start">6 layers · pre-LN</text>
+<path d="M257.0 431L748.0 431" stroke="#e2ebf1" stroke-width="1" stroke-linecap="round"/>
+<path d="M418.7 426L580.3 436" stroke="#97a9be" stroke-width="3" stroke-linecap="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.5"><title>Seed 43 · 6 layers · pre-LN · −0.00682</title><circle cx="418.74" cy="426" r="6.5"/></g>
+<text x="844.0" y="436" font-size="15" font-weight="500" fill="#2455b8" text-anchor="middle">−0.00682</text>
+<g fill="#be5319" stroke="white" stroke-width="1.5"><title>Seed 44 · 6 layers · pre-LN · +0.00634</title><rect x="574.32" y="430" width="12" height="12" rx="1.25"/></g>
+<text x="942.0" y="436" font-size="15" font-weight="500" fill="#be5319" text-anchor="middle">+0.00634</text>
+<g fill="#006b60" stroke="white" stroke-width="1.5"><title>Mean · 6 layers · pre-LN · −0.00024</title><path d="M499.53 423l8 8-8 8-8 -8z"/></g>
+<text x="1040.0" y="436" font-size="15" font-weight="700" fill="#006b60" text-anchor="middle">−0.00024</text>
+<text x="30.0" y="482" font-size="15" font-weight="500" fill="#18354d" text-anchor="start">6 layers · CompleteP</text>
+<path d="M257.0 477L748.0 477" stroke="#e2ebf1" stroke-width="1" stroke-linecap="round"/>
+<path d="M385.0 472L419.6 482" stroke="#97a9be" stroke-width="3" stroke-linecap="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.5"><title>Seed 43 · 6 layers · CompleteP · −0.00958</title><circle cx="384.96" cy="472" r="6.5"/></g>
+<text x="844.0" y="482" font-size="15" font-weight="500" fill="#2455b8" text-anchor="middle">−0.00958</text>
+<g fill="#be5319" stroke="white" stroke-width="1.5"><title>Seed 44 · 6 layers · CompleteP · −0.00676</title><rect x="413.57" y="476" width="12" height="12" rx="1.25"/></g>
+<text x="942.0" y="482" font-size="15" font-weight="500" fill="#be5319" text-anchor="middle">−0.00676</text>
+<g fill="#006b60" stroke="white" stroke-width="1.5"><title>Mean · 6 layers · CompleteP · −0.00817</title><path d="M402.27 469l8 8-8 8-8 -8z"/></g>
+<text x="1040.0" y="482" font-size="15" font-weight="700" fill="#006b60" text-anchor="middle">−0.00817</text>
+<path d="M30.0 536L1080.0 536" stroke="#d1dee9" stroke-width="1" stroke-linecap="round"/>
+<text x="30.0" y="568" font-size="14" font-weight="400" fill="#455f75" text-anchor="start">The line connects the two training seeds. Diamonds show their mean. Zero marks equal validation loss.</text>
+</g></svg>

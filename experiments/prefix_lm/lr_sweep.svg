@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1110 462" width="1110" height="462" role="img" aria-labelledby="title description">
+<title id="title">Learning-rate screen for three-layer Prefix-LM</title>
+<desc id="description">Left panel shows all twelve pre-LN rates. Right panel compares shared rates in pre-LN, Block6 and Full attention residuals. Lower cross-entropy is better. Exact losses are in depth_tuning.tsv.</desc>
+<rect width="1110" height="462" rx="14" fill="#f9fbfd"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#112d43">
+<text x="30.0" y="41.0" font-size="24" font-weight="700" text-anchor="start" fill="#18354d">Three-layer learning-rate screen</text>
+<text x="30.0" y="70.0" font-size="15" font-weight="400" text-anchor="start" fill="#455f75">Validation cross-entropy in nats/token  ·  100.66M training tokens  ·  seed 42  ·  lower is better</text>
+<path d="M 30.00 88.00 L 1080.00 88.00" stroke="#d1dee9" stroke-width="1"/>
+<text x="30.0" y="120.0" font-size="17" font-weight="700" text-anchor="start" fill="#18354d">Pre-LN across 12 rates</text>
+<text x="584.0" y="120.0" font-size="17" font-weight="700" text-anchor="start" fill="#18354d">Rates shared by all three models</text>
+<path d="M 554.00 109.00 L 554.00 431.00" stroke="#d1dee9" stroke-width="1"/>
+<path d="M 590.00 148.00 L 610.00 148.00" stroke="#2455b8" stroke-width="2.5"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN</title><circle cx="600.00" cy="148.00" r="5.5"/></g>
+<text x="615.0" y="153.0" font-size="14" font-weight="500" text-anchor="start" fill="#18354d">Pre-LN</text>
+<path d="M 722.00 148.00 L 742.00 148.00" stroke="#be5319" stroke-width="2.5"/>
+<g fill="#be5319" stroke="white" stroke-width="1.4"><title>Block6</title><rect x="727.00" y="143.00" width="10" height="10" rx="1.2"/></g>
+<text x="747.0" y="153.0" font-size="14" font-weight="500" text-anchor="start" fill="#18354d">Block6</text>
+<path d="M 857.00 148.00 L 877.00 148.00" stroke="#008276" stroke-width="2.5"/>
+<g fill="#008276" stroke="white" stroke-width="1.4"><title>Full AttnRes</title><path d="M867.00 141.00l6.8 12h-13.6z"/></g>
+<text x="882.0" y="153.0" font-size="14" font-weight="500" text-anchor="start" fill="#18354d">Full AttnRes</text>
+<text x="30.0" y="151.0" font-size="14" font-weight="500" text-anchor="start" fill="#2455b8">Best measured rate = 0.0037</text>
+<rect x="230.7" y="178" width="103.9" height="205" fill="#e3effb"/>
+<path d="M 84.00 383.00 L 512.00 383.00" stroke="#d1dee9" stroke-width="1"/>
+<text x="72.0" y="388.0" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.15</text>
+<path d="M 84.00 331.75 L 512.00 331.75" stroke="#d1dee9" stroke-width="1"/>
+<text x="72.0" y="336.7" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.35</text>
+<path d="M 84.00 280.50 L 512.00 280.50" stroke="#d1dee9" stroke-width="1"/>
+<text x="72.0" y="285.5" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.55</text>
+<path d="M 84.00 229.25 L 512.00 229.25" stroke="#d1dee9" stroke-width="1"/>
+<text x="72.0" y="234.3" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.75</text>
+<path d="M 84.00 178.00 L 512.00 178.00" stroke="#d1dee9" stroke-width="1"/>
+<text x="72.0" y="183.0" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.95</text>
+<path d="M 84.00 383.00 L 84.00 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="84.0" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">0</text>
+<path d="M 145.14 383.00 L 145.14 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="145.1" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">1</text>
+<path d="M 206.29 383.00 L 206.29 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="206.3" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">2</text>
+<path d="M 267.43 383.00 L 267.43 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="267.4" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">3</text>
+<path d="M 328.57 383.00 L 328.57 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="328.6" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">4</text>
+<path d="M 389.71 383.00 L 389.71 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="389.7" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">5</text>
+<path d="M 450.86 383.00 L 450.86 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="450.9" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">6</text>
+<path d="M 512.00 383.00 L 512.00 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="512.0" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">7</text>
+<text x="298.0" y="439.0" font-size="15" font-weight="500" text-anchor="middle" fill="#18354d">Peak learning rate (× 10⁻³)</text>
+<polyline points="102.34,193.75 120.69,273.05 157.37,336.59 187.94,352.61 230.74,358.65 255.20,360.88 273.54,359.60 291.89,362.89 310.23,371.14 334.69,367.42 377.49,326.20 499.77,307.01" fill="none" stroke="#2455b8" stroke-width="2.5" stroke-linejoin="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0003, CE 5.88853</title><circle cx="102.34" cy="193.75" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0006, CE 5.57907</title><circle cx="120.69" cy="273.05" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0012, CE 5.33111</title><circle cx="157.37" cy="336.59" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0017, CE 5.26859</title><circle cx="187.94" cy="352.61" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0024, CE 5.24503</title><circle cx="230.74" cy="358.65" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0028, CE 5.23631</title><circle cx="255.20" cy="360.88" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0031, CE 5.24134</title><circle cx="273.54" cy="359.60" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0034, CE 5.22849</title><circle cx="291.89" cy="362.89" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0037, CE 5.19630</title><circle cx="310.23" cy="371.14" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0041, CE 5.21081</title><circle cx="334.69" cy="367.42" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0048, CE 5.37166</title><circle cx="377.49" cy="326.20" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0068, CE 5.44656</title><circle cx="499.77" cy="307.01" r="5.5"/></g>
+<path d="M 642.00 383.00 L 1060.00 383.00" stroke="#d1dee9" stroke-width="1"/>
+<text x="630.0" y="388.0" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.19</text>
+<path d="M 642.00 331.75 L 1060.00 331.75" stroke="#d1dee9" stroke-width="1"/>
+<text x="630.0" y="336.8" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.21</text>
+<path d="M 642.00 280.50 L 1060.00 280.50" stroke="#d1dee9" stroke-width="1"/>
+<text x="630.0" y="285.5" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.23</text>
+<path d="M 642.00 229.25 L 1060.00 229.25" stroke="#d1dee9" stroke-width="1"/>
+<text x="630.0" y="234.2" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.25</text>
+<path d="M 642.00 178.00 L 1060.00 178.00" stroke="#d1dee9" stroke-width="1"/>
+<text x="630.0" y="183.0" font-size="13" font-weight="400" text-anchor="end" fill="#46627a">5.27</text>
+<path d="M 664.00 383.00 L 664.00 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="664.0" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">2.4</text>
+<path d="M 884.00 383.00 L 884.00 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="884.0" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">3.4</text>
+<path d="M 950.00 383.00 L 950.00 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="950.0" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">3.7</text>
+<path d="M 1038.00 383.00 L 1038.00 388.00" stroke="#879bb1" stroke-width="1"/>
+<text x="1038.0" y="405.0" font-size="14" font-weight="400" text-anchor="middle" fill="#46627a">4.1</text>
+<text x="851.0" y="439.0" font-size="15" font-weight="500" text-anchor="middle" fill="#18354d">Peak learning rate (× 10⁻³)</text>
+<polyline points="664.00,241.97 884.00,284.38 950.00,366.86 1038.00,329.69" fill="none" stroke="#2455b8" stroke-width="2.5" stroke-linejoin="round"/>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0024, CE 5.24503</title><circle cx="664.00" cy="241.97" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0034, CE 5.22849</title><circle cx="884.00" cy="284.38" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0037, CE 5.19630</title><circle cx="950.00" cy="366.86" r="5.5"/></g>
+<g fill="#2455b8" stroke="white" stroke-width="1.4"><title>Pre-LN, LR 0.0041, CE 5.21081</title><circle cx="1038.00" cy="329.69" r="5.5"/></g>
+<polyline points="664.00,244.25 884.00,291.82 950.00,315.89 1038.00,300.65" fill="none" stroke="#be5319" stroke-width="2.5" stroke-linejoin="round"/>
+<g fill="#be5319" stroke="white" stroke-width="1.4"><title>Block6, LR 0.0024, CE 5.24415</title><rect x="659.00" y="239.25" width="10" height="10" rx="1.2"/></g>
+<g fill="#be5319" stroke="white" stroke-width="1.4"><title>Block6, LR 0.0034, CE 5.22558</title><rect x="879.00" y="286.82" width="10" height="10" rx="1.2"/></g>
+<g fill="#be5319" stroke="white" stroke-width="1.4"><title>Block6, LR 0.0037, CE 5.21619</title><rect x="945.00" y="310.89" width="10" height="10" rx="1.2"/></g>
+<g fill="#be5319" stroke="white" stroke-width="1.4"><title>Block6, LR 0.0041, CE 5.22214</title><rect x="1033.00" y="295.65" width="10" height="10" rx="1.2"/></g>
+<polyline points="664.00,256.72 884.00,327.22 950.00,316.19 1038.00,215.72" fill="none" stroke="#008276" stroke-width="2.5" stroke-linejoin="round"/>
+<g fill="#008276" stroke="white" stroke-width="1.4"><title>Full AttnRes, LR 0.0024, CE 5.23928</title><path d="M664.00 249.72l6.8 12h-13.6z"/></g>
+<g fill="#008276" stroke="white" stroke-width="1.4"><title>Full AttnRes, LR 0.0034, CE 5.21177</title><path d="M884.00 320.22l6.8 12h-13.6z"/></g>
+<g fill="#008276" stroke="white" stroke-width="1.4"><title>Full AttnRes, LR 0.0037, CE 5.21607</title><path d="M950.00 309.19l6.8 12h-13.6z"/></g>
+<g fill="#008276" stroke="white" stroke-width="1.4"><title>Full AttnRes, LR 0.0041, CE 5.25528</title><path d="M1038.00 208.72l6.8 12h-13.6z"/></g>
+</g>
+</svg>

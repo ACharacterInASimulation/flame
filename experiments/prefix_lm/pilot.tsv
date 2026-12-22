@@ -1,0 +1,13 @@
+stage	run_id	arm	residual	exit_widths	exit_depths	completep_base_depth	peak_lr	seed	steps	forward_flops_per_token	params	synthetic_tokens_per_s	estimated_a100_hours
+A	S06x03-3.7e-3	static	add	[6]	[3]	3	3.7e-3	42	9537	47149824	22804224	466359	1.489
+A	S06x03-4.1e-3	static	add	[6]	[3]	3	4.1e-3	42	9537	47149824	22804224	466359	1.489
+B	W-add	width	add	[1,2,3,4,5,6,7,8,9,10,11,12]	[12]	3	probe_winner	42	9537	188081664	85511424	83919	8.275
+B	W-block6	width	block6	[1,2,3,4,5,6,7,8,9,10,11,12]	[12]		probe_winner	42	9537	188339712	85529856	73496	9.449
+B	W-full	width	full	[1,2,3,4,5,6,7,8,9,10,11,12]	[12]		probe_winner	42	9537	189076992	85529856	66936	10.375
+C	S03x12	static	add	[3]	[12]	3	probe_winner	42	9537	31095168	13415232	240923	2.883
+C	S04x03	static	add	[4]	[3]	3	probe_winner	42	9537	30253568	14612992	633415	1.096
+C	S05x03	static	add	[5]	[3]	3	probe_winner	42	9537	38554240	18634880	522044	1.33
+D	S01x12	static	add	[1]	[12]	3	probe_winner	42	9537	9185408	3881920	242149	2.868
+D	S01x03	static	add	[1]	[3]	3	probe_winner	42	9537	7121024	3432064	680941	1.02
+D	S02x03	static	add	[2]	[3]	3	probe_winner	42	9537	14536960	7011584	686723	1.011
+D	S04x12	static	add	[4]	[12]	3	probe_winner	42	9537	43819520	19066624	237956	2.918
