@@ -1,0 +1,6 @@
+model	step	seed	attention	train_ce	grad_norm	peak_bias_layer	peak_key_bias_grad
+width64/s42-7680/resume.pt	7681	42	bf16_flash	8.231891	1882499	2	82.35192
+width64/s42-7680/resume.pt	7681	42	bf16_math	8.229859	0.7877996	1	1.378381e-05
+width64/s42-7680/resume.pt	7681	42	fp32_efficient	8.229739	7.524708e+08	2	255690.1
+width64/s42-7680/resume.pt	7681	42	fp32_math	8.229739	0.7669849	2	7.246006e-09
+width64/s42-7680/resume.pt	7681	42	bf16_flash_attn	8.231835	1.755154e+07	1	353.9048
