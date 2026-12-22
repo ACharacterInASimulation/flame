@@ -32,6 +32,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+flash = ["flash-attn>=2.7.4,<3"]
 
 [project.urls]
 Homepage = "https://github.com/fla-org/flame"

@@ -12,6 +12,7 @@
     "num_attention_heads": 12,
     "num_key_value_heads": 12,
     "head_dim": 64,
+    "attention_backend": "auto",
     "hidden_act": "gelu_new",
     "initializer_range": 0.02,
     "hidden_dropout": 0.0,
@@ -41,5 +42,8 @@
     "width_weighting": "uniform",
     "depth_weighting": "proportional_to_depth",
     "membership_normalized_gradients": false,
-    "loss_chunk_tokens": 128
+    "fuse_triangular_linear": true,
+    "fuse_prefix_loss": true,
+    "classifier_backend": "auto",
+    "loss_chunk_tokens": 1024
 }
