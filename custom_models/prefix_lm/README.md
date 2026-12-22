@@ -2,7 +2,7 @@
 
 For the independent RoPE models, start with the [width-64 LR sweep](../../experiments/prefix_lm/README.md). This guide covers the general model and its training and inference APIs.
 
-[Paper](https://arxiv.org/pdf/2611.41819v1) · [FLOP calculator](../../benchmarks/prefix_lm/FLOPS.md) · [Tests](../../tests/test_prefix_lm.py)
+[Paper](https://arxiv.org/pdf/2611.41819v1) · [FLOP calculator](../../benchmarks/prefix_lm/FLOPS.md)
 
 For a fixed token history, mask, positions and weights, width `k` through layer `d` reproduces the first `64k` channels and first `k` KV heads of a full pass at that layer, up to floating-point error. The prefix is along the **hidden dimension**. Token attention stays causal.
 
@@ -108,7 +108,7 @@ The default `attention_backend="auto"` uses the same external [FlashAttention 2]
 | Explicit padding mask | PyTorch SDPA to preserve the existing mask semantics |
 | CPU, FP32 attention, missing extension or unsupported hardware in auto mode | PyTorch SDPA |
 
-Use `--attention-backend flash_attn` on the [individual trainer](../../experiments/prefix_lm/tune_depth.py) to require the external kernel for its unmasked BF16 batches. Use `--attention-backend sdpa` to reproduce the previous backend. The trainer records the resolved choice and preserves it when resuming. The FlashAttention backward honors PyTorch's deterministic setting. See the [A100 verification](../../experiments/prefix_lm/README.md#verification-on-a100) for numerical checks and limits.
+Use `--attention-backend flash_attn` on the [individual trainer](../../experiments/prefix_lm/tune_depth.py) to require the external kernel for its unmasked BF16 batches. Use `--attention-backend sdpa` to reproduce the previous backend. The trainer records the resolved choice and preserves it when resuming. The FlashAttention backward honors PyTorch's deterministic setting.
 
 ## Training objective
 
@@ -181,9 +181,9 @@ By default, the Gaussian standard deviation is `initializer_range` for every row
 | Input gradient | Accumulate gradients from the output suffix that used this input block. |
 | Weight gradient | Reduce over tokens and write directly to packed storage. Upper tiles return before reading activations. |
 
-The CUDA path uses FP16 or BF16 operands, FP32 accumulation and 64-channel tiles. It requires Triton and input/output block sizes divisible by 64. CPU, FP32, other block shapes and `fuse_triangular_linear=false` use a PyTorch reference that scatters the active weights into a temporary zero-filled matrix and calls `F.linear` once. The [tests](../../tests/test_prefix_lm.py) check outputs, input gradients, parameter gradients and inactive rows. The progressive decoder still projects only the new row with `row()`.
+The CUDA path uses FP16 or BF16 operands, FP32 accumulation and 64-channel tiles. It requires Triton and input/output block sizes divisible by 64. CPU, FP32, other block shapes and `fuse_triangular_linear=false` use a PyTorch reference that scatters the active weights into a temporary zero-filled matrix and calls `F.linear` once. The progressive decoder still projects only the new row with `row()`.
 
-The default `triangular_backend="packed"` uses the kernels in the table. The two widest-only configs select `"cublas"` for full-width training. Triton expands each packed weight into a temporary matrix with an exactly zero upper triangle, and packs only the permitted weight gradients. cuBLAS does extra arithmetic on zeros, but the larger GEMMs ran faster on the A100 at 4,096 tokens. Narrow widths and evaluation still use the packed kernels. The trainable parameters and optimizer state have the same shapes with either backend.
+The default `triangular_backend="packed"` uses the kernels in the table. The two widest-only configs select `"cublas"` for full-width training. Triton expands each packed weight into a temporary matrix with an exactly zero upper triangle, and packs only the permitted weight gradients. Narrow widths and evaluation still use the packed kernels. The trainable parameters and optimizer state have the same shapes with either backend.
 
 [Hierarchical LayerNorm](fused_norm.py) scans the sums and squared sums over 64-channel blocks in FP32. Backward scans in reverse because each block influences the statistics of all wider prefixes. Before a linear projection it writes directly in the autocast dtype. The final norm keeps the input dtype. Set `fuse_hierarchical_norm=false` to use the PyTorch equations.
 
@@ -200,7 +200,7 @@ The control uses standard additive residuals. The other two variants replace res
 
 Immutable source tuples retain the old partial sums for backward. For Block6 after `m = 5, 6, 7` contributions, the source counts are `2, 2, 3`. Full has `6, 7, 8` respectively.
 
-The [fused reader](fused_attnres.py) accepts 2–32 contiguous CUDA sources and up to 16 blocks of 64 channels. It supports an FP32 embedding with BF16 or FP16 branches. It scans the prefixes and applies a separate depth softmax at each width. Internal readers also return the original source tensors as identity outputs. During backward this lets the kernel add gradients arriving from later readers while computing the current gradient. Query and source derivatives include all wider prefixes through a reverse scan. Other layouts and `fuse_attnres=false` use [the PyTorch equations](attnres.py). The [CUDA tests](../../tests/test_prefix_lm_widest.py) compare both directions with nonzero queries.
+The [fused reader](fused_attnres.py) accepts 2–32 contiguous CUDA sources and up to 16 blocks of 64 channels. It supports an FP32 embedding with BF16 or FP16 branches. It scans the prefixes and applies a separate depth softmax at each width. Internal readers also return the original source tensors as identity outputs. During backward this lets the kernel add gradients arriving from later readers while computing the current gradient. Query and source derivatives include all wider prefixes through a reverse scan. Other layouts and `fuse_attnres=false` use [the PyTorch equations](attnres.py).
 
 ### Prefix-safe depth attention
 
