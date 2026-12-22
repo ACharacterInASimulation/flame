@@ -7,11 +7,11 @@ import torch
 import torch.nn.functional as F
 from transformers import AutoConfig
 
+from benchmarks.prefix_lm.benchmark_widest import CONFIGS, build_model
 from custom_models.prefix_lm import PrefixLMConfig, PrefixLMForCausalLM, readout
 from custom_models.prefix_lm.attnres import PrefixAttnRes
 from custom_models.prefix_lm.layers import HierarchicalLayerNorm, TriangularLinear
 from custom_models.prefix_lm.readout import single_exit_loss
-from experiments.prefix_lm.benchmark_widest import CONFIGS, build_model
 
 cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 bf16 = pytest.mark.skipif(not torch.cuda.is_available() or not torch.cuda.is_bf16_supported(), reason="requires BF16 CUDA")

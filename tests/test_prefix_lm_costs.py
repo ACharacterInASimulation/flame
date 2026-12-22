@@ -2,7 +2,7 @@
 
 import unittest
 
-from experiments.prefix_lm import costs
+from benchmarks.prefix_lm import costs
 
 
 class TestPrefixLMCosts(unittest.TestCase):

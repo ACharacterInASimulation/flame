@@ -258,7 +258,7 @@ def build():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Fail if the checked-in tables are stale.")
+    parser.add_argument("--check", action="store_true", help="Check previously generated local tables.")
     args = parser.parse_args()
     directory = HERE / "tables"
     for name, content in build().items():

@@ -25,7 +25,8 @@ except ImportError:  # Python 3.10
 
 CONFIGS = Path(__file__).resolve().parents[2] / "configs" / "prefix_lm"
 STUDY = json.loads((CONFIGS / "study.json").read_text())
-PROBE = STUDY["experiments"]["E0"]["lr_probe"]
+# The staged sweep supplies its own shape, seed and horizon explicitly.
+DEFAULTS = STUDY["standalone_defaults"]
 LENGTH = 1024
 MICRO = 4
 REPLICAS = 4
@@ -47,7 +48,7 @@ def trial_config(width, depth, residual, *, all_widths=False, mng=False, fp32_at
         exit_widths=list(range(1, width + 1)) if all_widths else [width],
         exit_depths=[depth], triangular_backend="cublas",
         residual_mode=variant["residual_mode"], attnres_group_sublayers=variant["attnres_group_sublayers"] or 1,
-        completep_base_depth=PROBE["preln"]["completep_base_depth"] if residual == "completep" else None,
+        completep_base_depth=DEFAULTS["completep_base_depth"] if residual == "completep" else None,
         loss_type="cross_entropy", membership_normalized_gradients=mng, attention_backend=attention_backend,
         row_init_std=row_init_std, **init,
     )
@@ -136,7 +137,7 @@ def train_chunks(directory, seed, steps, start=0, chunk_steps=64):
 def read_manifest(directory):
     manifest = json.loads((directory / "dataset_manifest.json").read_text())
     if manifest["vocab_size"] != 50257 or manifest["eos_token_id"] != 50256:
-        raise ValueError("Expected the GPT-2 pilot corpus")
+        raise ValueError("Expected GPT-2 tokenization (vocab_size=50257, eos_token_id=50256)")
     return manifest
 
 
@@ -288,7 +289,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--lr", required=True, type=float)
     parser.add_argument("--seed", type=int)
-    parser.add_argument("--width", type=int, choices=range(1, 13), default=PROBE["width"])
+    parser.add_argument("--width", type=int, choices=range(1, 13), default=DEFAULTS["width"])
     parser.add_argument("--all-widths", action="store_true", help="Supervise widths 1 through --width together")
     parser.add_argument("--mng", action="store_true", help="Normalize gradients by width membership before clipping")
     parser.add_argument("--fp32-attention", action="store_true",
@@ -300,7 +301,7 @@ def main():
     parser.add_argument("--weight-decay", type=float, help="Override the AdamW decay in the training recipe")
     parser.add_argument("--cuda-graph", action="store_true",
                         help="Replay forward and backward for constant-size gradient accumulation")
-    parser.add_argument("--depth", type=int, choices=(3, 6, 9, 12), default=PROBE["depth"])
+    parser.add_argument("--depth", type=int, choices=(3, 6, 9, 12), default=DEFAULTS["depth"])
     parser.add_argument("--residual", choices=("completep", "add", "block6", "full"), default="completep")
     parser.add_argument("--steps", type=int)
     parser.add_argument("--individual", action="store_true",
@@ -340,9 +341,9 @@ def main():
     else:
         fork = None
     if args.steps is None:
-        args.steps = PROBE["confirmation_steps" if args.confirm else "steps"]
+        args.steps = DEFAULTS["confirmation_steps" if args.confirm else "steps"]
     if args.seed is None:
-        args.seed = STUDY["confirmation_seeds"][0] if args.confirm else STUDY["initial_seed"]
+        args.seed = DEFAULTS["confirmation_seed" if args.confirm else "seed"]
     if args.steps < 1 or not 0 < args.lr < 1:
         parser.error("Use a positive update count and a peak learning rate in (0, 1)")
     if args.row_init_std is not None and (not math.isfinite(args.row_init_std) or args.row_init_std <= 0):

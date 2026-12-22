@@ -1,4 +1,4 @@
-"""Check the tuning split and paired comparisons without using the real corpus."""
+"""Check initialization, data order, validation and checkpoint behavior without the real corpus."""
 import json
 
 import numpy as np
@@ -7,9 +7,10 @@ import torch
 import torch.nn.functional as F
 from transformers import AutoConfig, AutoModelForCausalLM
 
+from custom_models.prefix_lm import PrefixLMConfig, PrefixLMForCausalLM
+from custom_models.prefix_lm.layers import TriangularLinear
 from experiments.prefix_lm import tune_depth
 from experiments.prefix_lm.check_attention_precision import reference
-from experiments.prefix_lm.compare_trials import compare
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
@@ -124,92 +125,34 @@ def test_individual_window_losses():
 
 
 def test_individual_fork_only_changes_horizon(tmp_path):
-    parent = {"individual": True, "steps": 9537, "lr": 0.0037, "seed": 42, "schedule": {"warmup_steps": 500}}
+    parent = {"individual": True, "steps": 9537, "lr": 0.001, "seed": 45, "schedule": {"warmup_steps": 500}}
     (tmp_path / "trial.json").write_text(json.dumps(parent))
     child = {**parent, "steps": 19073}
     assert tune_depth.fork_checkpoint(tmp_path, child) == (tmp_path / "step-8583.pt", 8583)
     with pytest.raises(ValueError, match="longer"):
         tune_depth.fork_checkpoint(tmp_path, parent)
-    for override in ({"lr": 0.0041}, {"seed": 43}, {"schedule": {"warmup_steps": 1000}}, {"fp32_attention": True}):
+    for override in ({"lr": 0.002}, {"seed": 46}, {"schedule": {"warmup_steps": 1000}}, {"fp32_attention": True}):
         with pytest.raises(ValueError, match="settings"):
             tune_depth.fork_checkpoint(tmp_path, {**child, **override})
 
 
-def trial(tmp_path, seed, lr, scores, **changes):
-    path = tmp_path / f"{seed}-{lr}-{changes.get('residual', 'completep')}"
-    path.mkdir()
-    meta = {
-        "seed": seed, "lr": lr, "width": 6, "depth": 3, "residual": "completep", "steps": 1144,
-        "params": 22804224, "scale": 1, "adam_eps": [1e-8], "schedule": {"warmup_steps": 60},
-        "optimizer": {"lr": lr, "weight_decay": 0.1, "eps": 1e-8}, "manifest_sha256": "manifest",
-        "train_sha256": str(seed), "val_sha256": "validation", "input_tokens": 299892736,
-        "validation_targets": len(scores) * 4 * 1023, **changes,
-    }
-    (path / "trial.json").write_text(json.dumps(meta))
-    np.save(path / "val_ce.npy", scores)
-    return path
+@pytest.mark.parametrize("std", [0.01, 0.02, 0.04])
+def test_row_initialization_changes_only_hidden_weights(std):
+    def make(scale):
+        torch.manual_seed(42)
+        cfg = tune_depth.trial_config(3, 3, "add", row_init_std=scale)
+        cfg.vocab_size, cfg.bos_token_id, cfg.eos_token_id = 127, 1, 2
+        return PrefixLMForCausalLM(cfg)
 
-
-def test_paired_seeds_share_validation_resamples(tmp_path):
-    # Opposite effects in every validation block must also cancel in every resample.
-    uneven = np.repeat(np.arange(128), 56)
-    fixed = np.full_like(uneven, 60)
-    pairs = [(trial(tmp_path, seed, 0.0041, a), trial(tmp_path, seed, 0.0037, b))
-             for seed, a, b in [(43, uneven, fixed), (44, fixed, uneven)]]
-    result = compare(pairs)
-    assert result[43][0] == 3.5 and result[44][0] == -3.5
-    assert result["mean"] == (0.0, 0.0, 0.0)
-    with pytest.raises(ValueError, match="Duplicate"):
-        compare([pairs[0], pairs[0]])
-
-
-def test_avoid_confounding_attention_precision_and_lr(tmp_path):
-    scores = np.ones(1024)
-    original = trial(tmp_path, 42, 0.0037, scores)
-    mixed = trial(tmp_path, 42, 0.0024, scores, fp32_attention=True)
-    with pytest.raises(ValueError, match="precision"):
-        compare([(original, mixed)])
-
-
-@pytest.mark.parametrize("key", ["train_sha256", "val_sha256", "schedule"])
-def test_reject_mismatched_trials(tmp_path, key):
-    scores = np.ones(1024)
-    a = trial(tmp_path, 42, 0.0041, scores)
-    b = trial(tmp_path, 42, 0.0037, scores, **{key: "different"})
-    with pytest.raises(ValueError, match=key):
-        compare([(a, b)])
-
-
-def test_completep_comparison_is_explicit_and_matched(tmp_path):
-    scores = np.ones(7168)
-    plain = trial(tmp_path, 43, 0.0037, scores, depth=6, residual="add")
-    scaled = trial(tmp_path, 43, 0.0037, scores * 0.75, depth=6, scale=0.5, adam_eps=[1e-8, 5e-9])
-    assert compare([(plain, scaled)], completep=True)[43] == (0.25, 0.25, 0.25)
-    with pytest.raises(ValueError, match="residual"):
-        compare([(plain, scaled)])
-    with pytest.raises(ValueError, match="pre-LN first"):
-        compare([(scaled, plain)], completep=True)
-    other_lr = trial(tmp_path, 43, 0.0041, scores, depth=6, scale=0.5, adam_eps=[1e-8, 5e-9])
-    with pytest.raises(ValueError, match="learning rate"):
-        compare([(plain, other_lr)], completep=True)
-    for override in ({"scale": 1.0}, {"adam_eps": [1e-8]}):
-        meta = json.loads((scaled / "trial.json").read_text())
-        (scaled / "trial.json").write_text(json.dumps({**meta, **override}))
-        with pytest.raises(ValueError, match="epsilon"):
-            compare([(plain, scaled)], completep=True)
-        (scaled / "trial.json").write_text(json.dumps(meta))
-
-
-def test_individual_paired_blocks(tmp_path):
-    from experiments.prefix_lm.compare_trials import paired_blocks
-
-    scores = np.repeat(np.arange(1024), 8)
-    a = trial(tmp_path, 42, 0.0037, scores, individual=True, train_sha256=None)
-    b = trial(tmp_path, 42, 0.0041, np.zeros_like(scores), individual=True, train_sha256=None)
-    for directory in (a, b):
-        (directory / "result.json").write_text(json.dumps({"step": 1144, "train_sha256": "abc"}))
-    _, _, blocks = paired_blocks(a, b)
-    np.testing.assert_array_equal(blocks, np.arange(1024))
-    (b / "result.json").write_text(json.dumps({"step": 1144, "train_sha256": "other"}))
-    with pytest.raises(ValueError, match="train_sha256"):
-        paired_blocks(a, b)
+    baseline, variant = make(None), make(std)
+    assert variant.lm_head.weight is variant.model.embeddings.weight
+    assert variant.config.row_init_std == std
+    for (name, w), (other, v) in zip(baseline.named_parameters(), variant.named_parameters(), strict=True):
+        assert name == other
+        if isinstance(baseline.get_submodule(name.rsplit(".", 1)[0]), TriangularLinear) and name.endswith(".weight"):
+            for r, (old, new) in enumerate(zip(w.split((1, 2, 3)), v.split((1, 2, 3))), 1):
+                torch.testing.assert_close(new, old * (std / 0.02) * r**-0.5, atol=1e-8, rtol=1e-6)
+        else:
+            torch.testing.assert_close(w, v, atol=0, rtol=0)
+    with pytest.raises(ValueError, match="row_init_std"):
+        PrefixLMConfig(row_init_std=0)

@@ -1,6 +1,8 @@
 # Counting FLOPs for Prefix-LM
 
-[Per-exit and training tables](tables/README.md) · [Calculator](costs.py) · [Architecture](../../custom_models/prefix_lm/README.md)
+[Calculator](costs.py) · [Architecture](../../custom_models/prefix_lm/README.md)
+
+Run `python -m benchmarks.prefix_lm.costs` from the repository root to generate the per-exit and training tables in `benchmarks/prefix_lm/tables/`. Open the generated `README.md` for a summary. Use `--check` to verify local copies after changing the model configuration.
 
 **Primary metric.** Useful forward matrix FLOPs per input token, including a full-vocabulary prediction at the chosen exit. One multiply-add is two FLOPs. The reference is §6.2 and Table 12 of the supplied draft. All counts are analytic. The primary tables exclude elementwise activations, norm statistics, bias, residual additions, softmax, loss, logit scans, embedding lookups, communication and memory traffic. A separate column estimates the change in scalar work from AttnRes.
 
@@ -17,9 +19,9 @@ With `k` heads, `d` layers, `B=64`, `H=Bk`, `T=k(k+1)/2` allowed block pairs, `N
 | Classifier | `2HV` | All vocabulary entries, even when tied to embeddings |
 | **Total** | `body + 2HV` | Used for E0, E1, E3 and E4 |
 
-The exact causal average including the diagonal uses `2d(N+1)H`. The draft uses `2dNH`, so the difference is `2dH`. A **cached decode step attending to N keys** uses `4dNH` instead, since the current query reads all those keys. [forward.tsv](tables/forward.tsv) gives this alternative in `decode_flops`. A dense masked implementation at the active width replaces the projection term with `24dH²`, shown in `dense_masked_flops`. A full-size padded implementation may spend even more. The [Flame MFU helper](../../flame/tools/utils.py) uses the [Prefix-LM configuration](../../custom_models/prefix_lm/config_prefix_lm.py) to charge three times the useful shared forward FLOPs. The PyTorch fallback multiplies zero tiles too, so use measured throughput to compare kernels.
+The exact causal average including the diagonal uses `2d(N+1)H`. The draft uses `2dNH`, so the difference is `2dH`. A **cached decode step attending to N keys** uses `4dNH` instead, since the current query reads all those keys. `forward.tsv` gives this alternative in `decode_flops`. A dense masked implementation at the active width replaces the projection term with `24dH²`, shown in `dense_masked_flops`. A full-size padded implementation may spend even more. The [Flame MFU helper](../../flame/tools/utils.py) uses the [Prefix-LM configuration](../../custom_models/prefix_lm/config_prefix_lm.py) to charge three times the useful shared forward FLOPs. The PyTorch fallback multiplies zero tiles too, so use measured throughput to compare kernels.
 
-The [widest-only training configs](README.md#widest-exit-against-dense-gpt) select `triangular_backend="cublas"`. Their checkpoints have 78 trainable block pairs per projection. Full-width training executes dense GEMMs over 144 pairs, including 66 zero blocks. The classifier pads its temporary vocabulary dimension to 50,304 and masks the extra logits. For this backend the useful FLOPs reported by Flame can understate executed matrix work. The packed inference path still skips the upper triangle.
+The [widest-only training configs](../../custom_models/prefix_lm/README.md#train-only-the-widest-exit) select `triangular_backend="cublas"`. Their checkpoints have 78 trainable block pairs per projection. Full-width training executes dense GEMMs over 144 pairs, including 66 zero blocks. The classifier pads its temporary vocabulary dimension to 50,304 and masks the extra logits. For this backend the useful FLOPs reported by Flame can understate executed matrix work. The packed inference path still skips the upper triangle.
 
 ## Counting depth reads
 
@@ -60,6 +62,6 @@ At `(12,12)` the net change is 1,512,504 operations for Full or 393,624 for Bloc
 
 A width sweep costs one backbone and one cumulative projection per selected depth. For a set of depths `D` ending at `d`, add `Σ_{e∈D, e<d} s(2e)` extra source visits for the read-only intermediate exits. With four depths, Full reaches `324+7+13+19=363` visits and Block6 reaches `84+2+3+4=93`. No new query parameters are needed.
 
-The [shared pass table](tables/shared_pass.tsv) charges `2HV × |D|` for head matrix products. At full size that term alone grows from 77.195M to 308.779M. Depth-only and joint have equal matrix cost. Joint also performs `4 × 11 × V` logit additions and 48 CE evaluations per supervised token versus four CE evaluations for depth-only. The training estimate of three times forward matrix work is a planning approximation, excluding optimizer updates, checkpoint recomputation and the extra scalar work. A run’s GPU-hours must come from measured throughput.
+The generated `shared_pass.tsv` table charges `2HV × |D|` for head matrix products. At full size that term alone grows from 77.195M to 308.779M. Depth-only and joint have equal matrix cost. Joint also performs `4 × 11 × V` logit additions and 48 CE evaluations per supervised token versus four CE evaluations for depth-only. The training estimate of three times forward matrix work is a planning approximation, excluding optimizer updates, checkpoint recomputation and the extra scalar work. A run’s GPU-hours must come from measured throughput.
 
 The [streaming CE kernel](../../custom_models/prefix_lm/fused_classifier.py) trades additional matrix work for less memory traffic. It reconstructs the widest logits and then subtracts individual blocks to recover earlier prefixes while accumulating gradients. This adds up to two extra classifier projections per supervised depth. Flame's MFU estimate continues to count useful model work at three times forward FLOPs. The extra products affect elapsed training time and leave the inference tables unchanged.

@@ -6,7 +6,6 @@ data
 
 # bash scripts
 *.sh
-!experiments/prefix_lm/run_depth.sh
 !experiments/prefix_lm/width_tuning/run_w64_d*.sh
 !experiments/prefix_lm/width_tuning/run_w64_pool.sh
 
@@ -19,6 +18,8 @@ dist
 *.egg-info
 
 # experimental results
+/experiments/prefix_lm/**/*.tsv
+/benchmarks/prefix_lm/tables/
 exp
 results
 wandb

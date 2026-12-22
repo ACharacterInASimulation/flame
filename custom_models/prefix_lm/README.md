@@ -1,8 +1,8 @@
 # Prefix-LM in Flame
 
-See the [width-64 E0 recipe and audit](../../experiments/prefix_lm/width_tuning/E0.md) for the independent RoPE models. The examples below retain the earlier settings.
+For the independent RoPE models, start with the [width-64 LR sweep](../../experiments/prefix_lm/README.md). This guide covers the general model and its training and inference APIs.
 
-[Paper](https://arxiv.org/pdf/2611.41819v1) · [Project](../../experiments/prefix_lm/README.md) · [Cost tables](../../experiments/prefix_lm/tables/README.md) · [Tests](../../tests/test_prefix_lm.py)
+[Paper](https://arxiv.org/pdf/2611.41819v1) · [FLOP calculator](../../benchmarks/prefix_lm/FLOPS.md) · [Tests](../../tests/test_prefix_lm.py)
 
 For a fixed token history, mask, positions and weights, width `k` through layer `d` reproduces the first `64k` channels and first `k` KV heads of a full pass at that layer, up to floating-point error. The prefix is along the **hidden dimension**. Token attention stays causal.
 
@@ -23,7 +23,7 @@ torchrun --standalone --nproc-per-node=1 -m flame.train \
   --lr_scheduler.warmup_steps 1 --metrics.log_freq 1
 ```
 
-For the [matched dense GPT comparison](../../experiments/prefix_lm/README.md#widest-exit-against-dense-gpt), use `python -m experiments.prefix_lm.benchmark_widest --reference`. The separate 12-width and 48-exit jobs below retain their original objectives.
+For the [matched dense GPT comparison](../../benchmarks/prefix_lm/benchmark_widest.py), use `python -m benchmarks.prefix_lm.benchmark_widest --reference`. The separate 12-width and 48-exit jobs below retain their original objectives.
 
 ## Start with additive pre-LN
 
@@ -70,7 +70,7 @@ This implements the depth terms of [CompleteP, Table 1](https://arxiv.org/pdf/25
 
 Flame applies the same factor to AdamW epsilon for all parameters inside the transformer blocks, including the block norms and biases. The embedding, tied head, position table and final norm keep base epsilon. Peak LR, initialization, weight decay, attention temperature and LayerNorm epsilon stay fixed with depth. We retain Flame's decay policy and Prefix-LM's tied head and hierarchical norms. This adaptation makes no assumption of transfer across different widths or training durations.
 
-With a standalone AdamW optimizer, call `model.configure_depth_optimizer(optimizer)` once before creating the LR scheduler. Use separate output paths for scaled and unscaled runs. Read the [tuning results and reproduction steps](../../experiments/prefix_lm/DEPTH_TUNING.md) before choosing a peak LR.
+With a standalone AdamW optimizer, call `model.configure_depth_optimizer(optimizer)` once before creating the LR scheduler. Use separate output paths for scaled and unscaled runs. The width-64 sweep keeps the residual scale at 1.
 
 ## Inference
 
@@ -108,7 +108,7 @@ The default `attention_backend="auto"` uses the same external [FlashAttention 2]
 | Explicit padding mask | PyTorch SDPA to preserve the existing mask semantics |
 | CPU, FP32 attention, missing extension or unsupported hardware in auto mode | PyTorch SDPA |
 
-Use `--attention-backend flash_attn` on the [individual trainer](../../experiments/prefix_lm/tune_depth.py) to require the external kernel for its unmasked BF16 batches. Use `--attention-backend sdpa` to reproduce the previous backend. The trainer records the resolved choice and preserves it when resuming. The FlashAttention backward honors PyTorch's deterministic setting. See the [A100 checks](../../experiments/prefix_lm/FLASH_ATTENTION.md) for performance and numerical limits.
+Use `--attention-backend flash_attn` on the [individual trainer](../../experiments/prefix_lm/tune_depth.py) to require the external kernel for its unmasked BF16 batches. Use `--attention-backend sdpa` to reproduce the previous backend. The trainer records the resolved choice and preserves it when resuming. The FlashAttention backward honors PyTorch's deterministic setting. See the [A100 verification](../../experiments/prefix_lm/README.md#verification-on-a100) for numerical checks and limits.
 
 ## Training objective
 
@@ -133,7 +133,7 @@ $$
 
 The factor cancels exactly at zero epsilon for nonzero second moments, and approximately when the gradient RMS is large relative to epsilon. Decoupled weight decay stays unchanged. [Flame](../../flame/train.py) applies membership normalization **before global norm clipping**. If normalization changes the clipping coefficient differently from step to step, even the early blocks can receive different updates.
 
-Keep `membership_normalized_gradients=false` for the matched CE experiments and `true` for the HSD paper baseline. The [gradient replay](../../experiments/prefix_lm/WIDTH_TRANSFER.md#does-membership-normalization-affect-adamw) measures the difference on real packed batches.
+Keep `membership_normalized_gradients=false` for the matched CE experiments and `true` for the HSD paper baseline.
 
 ### Classifier for 48 exits
 
@@ -143,7 +143,7 @@ The [joint config](../../configs/prefix_lm/gpt2_small.json) uses `classifier_bac
 2. A second reduction combines the tiles, excluding the partial tile's invalid columns. The target contribution of block `r` occurs in `K-r+1` exits for one-based `r`. Computing that contribution directly avoids gathering it from a large logit tensor.
 3. For gradients, recompute the widest logits in registers and subtract one block at a time. The derivative for block `r` sums `softmax(z_i) - one_hot(y)` over widths `i ≥ r`, with the same token and depth weights as the loss. Batched GEMMs consume this derivative for both hidden and weight gradients before advancing to the next vocabulary slice.
 
-At 1,024 targets, 12 widths and 50,257 vocabulary entries, a full BF16 contribution tensor at one depth would take 1.15 GiB. The new forward statistics use about 37 MiB. The gradient buffer holds at most 8,192 vocabulary entries at once (192 MiB). These buffers are used at different times. The [benchmarks](../../experiments/prefix_lm/README.md#48-exit-classifier) include other allocations such as parameter gradients.
+At 1,024 targets, 12 widths and 50,257 vocabulary entries, a full BF16 contribution tensor at one depth would take 1.15 GiB. The new forward statistics use about 37 MiB. The gradient buffer holds at most 8,192 vocabulary entries at once (192 MiB). These buffers are used at different times. The [benchmarks](../../benchmarks/prefix_lm/benchmark.py) include other allocations such as parameter gradients.
 
 | Setting | Behavior |
 |---|---|
@@ -173,7 +173,7 @@ Let `r` be a one-based width block, `k` the number active and `d` the number of 
 
 [TriangularLinear](layers.py) allocates parameters for the maximum width. At runtime `k = x.shape[-1] // in_block` selects the active prefix. One-based block row `r` is a contiguous matrix of shape `[out_block, r × in_block]`. At full width each projection stores 78 of 144 block pairs. Optimizer state and checkpoints use this same packed order. QKV output is grouped by head as `[Q₁ K₁ V₁ | Q₂ K₂ V₂ | …]`. A transpose exposes the packed QKV layout without copying the projection output.
 
-By default, the Gaussian standard deviation is `initializer_range` for every row. Setting `row_init_std` assigns each triangular row a standard deviation of `row_init_std / sqrt(r)` at initialization only. Embeddings, the tied output, LayerNorm and optimizer groups stay fixed. See the [initialization and LR study](../../experiments/prefix_lm/width_tuning/README.md).
+By default, the Gaussian standard deviation is `initializer_range` for every row. With default projection gains, setting `row_init_std` assigns each triangular row a standard deviation of `row_init_std / sqrt(r)` at initialization only. Embeddings, the tied output, LayerNorm and optimizer groups stay fixed. The [E0 initialization rules](../../experiments/prefix_lm/README.md#model-and-initialization) also set output gains and enable per-row AdamW.
 
 | [CUDA kernel](fused_linear.py) | Work per output tile |
 |---|---|

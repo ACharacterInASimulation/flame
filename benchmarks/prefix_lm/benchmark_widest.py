@@ -9,9 +9,9 @@ import torch.nn.functional as F
 from torch import nn
 from transformers import AutoConfig, AutoModelForCausalLM
 
+from benchmarks.prefix_lm.benchmark import CONFIGS
 from custom_models.prefix_lm.attention import resolve_backend, self_attention
 from custom_models.prefix_lm.readout import single_exit_loss
-from experiments.prefix_lm.benchmark import CONFIGS
 
 
 def input_batches(args):

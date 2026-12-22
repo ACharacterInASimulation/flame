@@ -9,10 +9,10 @@ import torch
 import torch.nn.functional as F
 from transformers import AutoConfig, AutoModel, AutoModelForCausalLM
 
+from benchmarks.prefix_lm import costs
 from custom_models.prefix_lm import PrefixLMConfig, PrefixLMForCausalLM, PrefixLMModel
 from custom_models.prefix_lm.attnres import PrefixAttnRes
 from custom_models.prefix_lm.layers import HierarchicalLayerNorm, PreLNBlock, TriangularLinear
-from experiments.prefix_lm import costs
 
 
 def tiny(**kwargs):
