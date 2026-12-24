@@ -7,8 +7,6 @@ data
 
 # bash scripts
 *.sh
-!experiments/prefix_lm/width_tuning/run_w64_d*.sh
-!experiments/prefix_lm/width_tuning/run_w64_pool.sh
 
 # docs
 docs/_build
@@ -20,6 +18,9 @@ dist
 
 # experimental results
 /experiments/prefix_lm/**/*.tsv
+/experiments/prefix_lm/figures/
+/experiments/prefix_lm/E0_PLAN.tex
+/experiments/prefix_lm/references.bib
 /benchmarks/prefix_lm/tables/
 exp
 results

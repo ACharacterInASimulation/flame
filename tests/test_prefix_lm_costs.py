@@ -1,4 +1,4 @@
-"""Reference checks for the design tables, independent of the training stack."""
+"""Check useful E0 costs independently of the training stack."""
 
 import unittest
 
@@ -20,36 +20,22 @@ class TestPrefixLMCosts(unittest.TestCase):
             weights = sum(4 * 64 * (64 * r) + 256 * (64 * r) + 64 * (256 * r) for r in range(1, k + 1))
             for d in (3, 6, 9, 12):
                 base = 2 * d * (weights + 1024 * h) + 2 * h * 50257
-                groups = d // 3
-                visits = {"add": 0, "full": d * (2 * d + 3), "block6": 6 * groups * (groups + 3) // 2}
-                for mode, n in visits.items():
-                    row = costs.cost(k, d, mode)
-                    self.assertEqual(row["source_visits"], n)
-                    self.assertEqual(row["total_flops"], base + 4 * h * n)
-                    self.assertEqual(row["decode_flops"], base + 4 * h * n + 2 * 1024 * d * h)
-                    self.assertEqual(row["query_params"], 2 * d * h if n else 0)
-                    self.assertGreaterEqual(row["dense_masked_flops"], row["total_flops"])
+                row = costs.cost(k, d)
+                self.assertEqual(row["total_flops"], base)
+                self.assertEqual(row["decode_flops"], base + 2 * 1024 * d * h)
+                self.assertEqual(row["parameters"], d * weights + (13 * d + 2) * h + 50257 * h)
+                self.assertGreaterEqual(row["dense_masked_flops"], base)
 
-    def test_scalar_cost_and_partial_group(self):
-        self.assertEqual(costs.cost(12, 12, "full")["attnres_net_ops"], 1512504)
-        self.assertEqual(costs.cost(12, 12, "block6")["attnres_net_ops"], 393624)
-        self.assertEqual(costs.cost(1, 4, "block6")["source_visits"], 6 * 2 + 2 * 3)
-
-    def test_shared_readouts(self):
-        rows = {(r["arm"], r["residual"]): r for r in costs.shared_passes()}
-        self.assertEqual(len(rows), 9)
-        for variant, n in (("add", 0), ("full", 363), ("block6", 93)):
-            joint = rows["joint", variant]
-            self.assertEqual(joint["losses"], 48)
-            self.assertEqual(joint["source_visits"], n)
-            self.assertEqual(joint["head_flops"], 4 * rows["width", variant]["head_flops"])
-            self.assertEqual(joint["forward_flops"], rows["depth", variant]["forward_flops"])
+    def test_generated_tables(self):
+        tables = costs.build()
+        self.assertEqual(len(tables["forward.tsv"].splitlines()), 49)
+        self.assertEqual(len(tables["matches.tsv"].splitlines()), 73)
 
     def test_interpolation_support(self):
-        grid = {(v, k, d): costs.cost(k, d, v) for v in costs.RESIDUALS for k in costs.WIDTHS for d in costs.DEPTHS}
+        grid = {(k, d): costs.cost(k, d) for k in costs.WIDTHS for d in costs.DEPTHS}
         bounds = {"body_flops": {3: 5, 6: 8, 9: 10}, "total_flops": {3: 7, 6: 9, 9: 10}}
         matches = list(costs.brackets(grid))
-        self.assertEqual(len(matches), 216)
+        self.assertEqual(len(matches), 72)
         for row in matches:
             if row["reference_k"] > bounds[row["metric"]][row["depth"]]:
                 self.assertIsNone(row["lower_k"])

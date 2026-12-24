@@ -9,13 +9,24 @@ from custom_models.prefix_lm import PrefixLMConfig, PrefixLMForCausalLM
 from custom_models.prefix_lm.attention import flash_attn_func
 from custom_models.prefix_lm.modeling_prefix_lm import _attention_inputs
 from custom_models.prefix_lm.rotary import rotary_tables, rotate_qk
-from experiments.prefix_lm.audit_preln import evaluate
-from experiments.prefix_lm.tune_depth import build_optimizer, trial_config
+from prefix_lm_reference import evaluate
+from experiments.prefix_lm.train import (
+    WINDOWS_PER_UPDATE, build_optimizer, microbatches, trial_config, update_digest,
+)
+
+
+@pytest.mark.parametrize("size", [32, 64, 128])
+def test_e0_training_microbatches(size):
+    batch = torch.arange(262144, dtype=torch.int32).view(64, 4, 1024)
+    grouped = microbatches(batch, size)
+    assert grouped.shape == (WINDOWS_PER_UPDATE // size, size, 1024)
+    assert grouped.data_ptr() == batch.data_ptr()
+    assert update_digest("", batch) == update_digest("", grouped)
 
 
 def model_for(width, depth, std=0.02):
     torch.manual_seed(45)
-    cfg = trial_config(width, depth, "add", row_init_std=std, e0=True)
+    cfg = trial_config(width, depth, row_init_std=std)
     cfg.vocab_size, cfg.bos_token_id, cfg.eos_token_id = 257, 1, 2
     return PrefixLMForCausalLM(cfg)
 
@@ -36,35 +47,45 @@ def test_e0_initialization(depth):
             assert torch.count_nonzero(param) == 0
         elif name.endswith("norm.weight"):
             assert (param == 1).all()
-    scale = math.sqrt(6 / depth)
-    for name, factor in (("attn.qkv", 1), ("attn.out", scale), ("mlp.up", 1), ("mlp.down", 2 * scale)):
+    assert cfg.init_reference_depth is None and cfg.output_init_scale == 1.0
+    for name, factor in (("attn.qkv", 1), ("attn.out", 1), ("mlp.up", 1), ("mlp.down", 2)):
         modules = [layer.get_submodule(name) for layer in model.model.layers]
+        assert all(m.init_gain == factor for m in modules)
         assert all(m.multiplier == (0.25 if name == "mlp.down" else 1) for m in modules)
         for r, row in enumerate(torch.stack([m.weight for m in modules]).split([1, 2, 3], dim=1), 1):
             assert row.std().item() == pytest.approx(0.03 * factor / math.sqrt(r), rel=0.035)
 
 
 def test_e0_recipe_guardrails_and_roundtrip(tmp_path):
-    assert trial_config(1, 3, "add").position_embedding_type == "learned_absolute"
-    with pytest.raises(ValueError, match="E0"):
-        trial_config(1, 6, "completep", e0=True, row_init_std=0.02)
-    with pytest.raises(ValueError, match="E0"):
-        trial_config(1, 6, "add", e0=True)
+    cfg = trial_config(1, 3)
+    assert cfg.position_embedding_type == "rope"
+    assert cfg.row_init_std == 0.04 and cfg.residual_mode == "add"
+    with pytest.raises(ValueError, match="row_init_std"):
+        trial_config(1, 6, row_init_std=0)
     with pytest.raises(ValueError, match="even head"):
         PrefixLMConfig(num_attention_heads=1, hidden_size=3, position_embedding_type="rope")
     model = model_for(2, 3, 0.04).eval()
     ids = torch.randint(257, (1, 9))
     model.save_pretrained(tmp_path)
     restored = PrefixLMForCausalLM.from_pretrained(tmp_path).eval()
-    assert restored.config.init_reference_depth == 6 and restored.config.row_init_std == 0.04
+    assert restored.config.init_reference_depth is None and restored.config.row_init_std == 0.04
     assert restored.config.mu_elastic_hidden and restored.model.layers[0].mlp.down.multiplier == 0.25
     assert restored.lm_head.weight is restored.model.embeddings.weight
     torch.testing.assert_close(restored(ids).logits, model(ids).logits)
-    # Changing just the initialization must leave the forward map alone.
+    # Disabling the width rule removes the FFN expansion factors.
     restored.config.mu_elastic_hidden = False
     init_only = PrefixLMForCausalLM(restored.config)
     assert init_only.model.layers[0].mlp.down.multiplier == 1
-    assert init_only.model.layers[0].mlp.down.init_gain == math.sqrt(2)
+    assert init_only.model.layers[0].mlp.down.init_gain == 1
+
+
+def test_six_layer_reference_initialization_is_unchanged():
+    model = model_for(1, 6, 0.04)
+    legacy = PrefixLMConfig.from_dict(model.config.to_dict(), init_reference_depth=6)
+    torch.manual_seed(45)
+    previous = PrefixLMForCausalLM(legacy)
+    assert previous.config.init_reference_depth == 6
+    torch.testing.assert_close(model.state_dict(), previous.state_dict(), rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("width,depth", [(1, 6), (3, 3), (2, 12)])

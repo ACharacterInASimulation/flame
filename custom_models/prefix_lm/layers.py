@@ -175,8 +175,7 @@ class PrefixMLP(nn.Module):
         k, h, f = config.num_attention_heads, config.width_block_size, config.ffn_block_size
         opts = dict(bias=config.projection_bias, fuse=config.fuse_triangular_linear, backend=config.triangular_backend)
         self.up = TriangularLinear(k, h, f, **opts)
-        # Width parameterization changes the down map. The depth reference
-        # separately controls the initial scale of both residual outputs.
+        # E0 uses the FFN expansion here. Older configs may also set an output init gain.
         expansion = f / h if config.mu_elastic_hidden else 1.0
         self.down = TriangularLinear(k, f, h, init_gain=config.output_init_scale * expansion**0.5,
                                      multiplier=1.0 / expansion, **opts)

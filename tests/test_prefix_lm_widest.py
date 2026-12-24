@@ -5,9 +5,7 @@ from unittest.mock import patch
 import pytest
 import torch
 import torch.nn.functional as F
-from transformers import AutoConfig
 
-from benchmarks.prefix_lm.benchmark_widest import CONFIGS, build_model
 from custom_models.prefix_lm import PrefixLMConfig, PrefixLMForCausalLM, readout
 from custom_models.prefix_lm.attnres import PrefixAttnRes
 from custom_models.prefix_lm.layers import HierarchicalLayerNorm, TriangularLinear
@@ -22,17 +20,7 @@ def rng():
     torch.manual_seed(123)
 
 
-def test_widest_controls():
-    with torch.device("meta"):
-        sizes = {name: sum(p.numel() for p in build_model(name).parameters())
-                 for name in ("gpt", "gpt2", "preln", "attnres")}
-    assert sizes["attnres"] - sizes["preln"] == 24 * 768
-    assert sizes["gpt2"] == 124439808
-    for mode in ("preln", "attnres"):
-        assert abs(sizes[mode] / sizes["gpt"] - 1) < 0.00025
-        config = AutoConfig.from_pretrained(CONFIGS / f"gpt2_small_widest_{mode}.json")
-        assert config.residual_mode == ("add" if mode == "preln" else "attnres")
-        assert config.triangular_backend == "cublas"
+def test_invalid_triangular_backend():
     with pytest.raises(ValueError, match="triangular_backend"):
         PrefixLMConfig(triangular_backend="unknown")
 

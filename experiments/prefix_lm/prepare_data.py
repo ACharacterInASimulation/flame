@@ -95,6 +95,39 @@ def verify_file(path, segments):
     return full.hexdigest()
 
 
+def link_existing(source, output):
+    """Verify both raw streams before publishing a separate view for the packed loader."""
+    manifest = PINS / "dataset_manifest.json"
+    pins = json.loads(manifest.read_bytes())
+    paths = {}
+    for split in ("val", "train"):
+        path = (source / pins[f"{split}_file"]).resolve(strict=True)
+        if path.stat().st_size != 2 * pins[f"{split}_tokens"]:
+            raise ValueError(f"Unexpected size for {split}.bin")
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(8 << 20), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != pins[f"{split}_sha256"]:
+            raise ValueError(f"SHA-256 mismatch for {split}.bin")
+        print(f"Verified {split}.bin  {digest.hexdigest()}", flush=True)
+        paths[output / pins[f"{split}_file"]] = path
+
+    for link, target in paths.items():
+        if (link.is_symlink() or link.exists()) and link.resolve() != target:
+            raise ValueError(f"Conflicting file at {link}")
+    published = output / manifest.name
+    if published.exists() and published.read_bytes() != manifest.read_bytes():
+        raise ValueError(f"Conflicting manifest at {published}")
+    for link, target in paths.items():
+        if not link.exists():
+            link.symlink_to(target)
+    if not published.exists():
+        with published.open("xb") as stream:
+            stream.write(manifest.read_bytes())
+    print(f"Verified corpus at {output}", flush=True)
+
+
 def build(args):
     root = args.output
     receipts = root / "receipts"
@@ -205,13 +238,20 @@ def build(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=REPO / "datasets" / PINS.name)
+    parser.add_argument("--link-existing", type=Path, metavar="DIR",
+                        help="Check existing train.bin and val.bin and link them into a separate output directory")
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--first-shard", type=Path)
     parser.add_argument("--val-shard", type=Path)
     args = parser.parse_args()
+    if args.link_existing and args.output.resolve() == args.link_existing.resolve():
+        parser.error("Choose a separate --output directory to leave the original files untouched")
     if args.workers < 1:
         parser.error("--workers must be positive")
     args.output.mkdir(parents=True, exist_ok=True)
     with (args.output / "prepare.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        build(args)
+        if args.link_existing:
+            link_existing(args.link_existing, args.output)
+        else:
+            build(args)

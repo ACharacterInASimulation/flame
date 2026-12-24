@@ -16,21 +16,26 @@ def _blocks(x, k):
     return x.reshape(-1, k, x.size(-1) // k).transpose(0, 1)
 
 
-def single_exit_loss(state, weight, targets, fuse=True, chunk_tokens=512):
+def single_exit_loss(state, weight, targets, fuse=True, chunk_tokens=512, *, fused_ce_tokens=0):
     """One tied projection. Targets are already shifted, with the last position omitted."""
     h = state.size(-1)
     w = weight[:, :h]
     padding = -w.size(0) % 64
-    if state.numel() // h * (w.size(0) + padding) > _MAX_SINGLE_EXIT_ELEMENTS:
+    tokens = state.numel() // h
+    use_fla = fuse and state.is_cuda and state.dtype != torch.float64 and find_spec("fla") is not None
+    # A profiled microbatch may opt into one larger, in-place BF16 FLA buffer.
+    # Keep the tiled fallback for other dtypes, larger inputs and unprofiled callers.
+    dtype = torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else state.dtype
+    profiled = use_fla and dtype == torch.bfloat16 and tokens <= fused_ce_tokens
+    if not profiled and tokens * (w.size(0) + padding) > _MAX_SINGLE_EXIT_ELEMENTS:
         # A single exit can treat the entire active width as one projection block.
         hidden = state[:, :-1].unsqueeze(0)
         return _PrefixLoss.apply(hidden, weight, targets, [1], [1], "cross_entropy", chunk_tokens, fuse, "bmm")
-    if fuse and state.is_cuda and state.dtype != torch.float64 and find_spec("fla") is not None:
+    if use_fla:
         from fla.modules.fused_cross_entropy import FusedCrossEntropyLoss
 
         # Keep both GEMM axes aligned. The last position of every sequence has
         # no next-token target. The extra vocabulary columns have zero mass.
-        dtype = torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else state.dtype
         if padding:
             w = F.pad(w.to(dtype), (0, 0, 0, padding))
         logits = F.linear(state.reshape(-1, h), w)
@@ -181,10 +186,11 @@ class _PrefixLoss(torch.autograd.Function):
         return dh * grad_output, dw * grad_output, None, None, None, None, None, None, None
 
 
-def prefix_loss(states, weight, targets, widths, depths, objective, chunk_tokens, fuse=True, backend="auto"):
+def prefix_loss(states, weight, targets, widths, depths, objective, chunk_tokens, fuse=True, backend="auto",
+                *, fused_ce_tokens=0):
     # A singleton has no distillation teacher and no intermediate width losses.
     if len(widths) == len(depths) == 1:
-        return single_exit_loss(states[0], weight, targets, fuse, chunk_tokens)
+        return single_exit_loss(states[0], weight, targets, fuse, chunk_tokens, fused_ce_tokens=fused_ce_tokens)
     hidden = torch.stack([state[:, :-1] for state in states])
     if not torch.is_grad_enabled():
         weight = weight.detach()

@@ -8,7 +8,7 @@ import torch.nn.functional as F
 
 from custom_models.prefix_lm import PrefixLMConfig, PrefixLMForCausalLM, attention
 from custom_models.prefix_lm.modeling_prefix_lm import _attention_inputs
-from experiments.prefix_lm.tune_depth import MicrobatchBackward, trial_backend
+from experiments.prefix_lm.train import MicrobatchBackward, trial_backend
 
 flash = pytest.mark.skipif(
     attention.flash_attn_func is None or not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] < 8,

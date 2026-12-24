@@ -5,9 +5,7 @@ import torch.nn.functional as F
 
 from custom_models.prefix_lm import PrefixLMConfig, PrefixLMForCausalLM
 from custom_models.prefix_lm.layers import HierarchicalLayerNorm
-from experiments.prefix_lm.audit_preln import compare, evaluate
-from experiments.prefix_lm.check_attention_precision import reference
-from experiments.prefix_lm.tune_depth import trial_config
+from prefix_lm_reference import compare, evaluate, reference
 
 cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 devices = ["cpu", pytest.param("cuda", marks=cuda)]
@@ -17,7 +15,9 @@ devices = ["cpu", pytest.param("cuda", marks=cuda)]
 @pytest.mark.parametrize("width,depth", [(1, 3), (3, 6)])
 def test_independent_preln_gradients(device, width, depth):
     torch.manual_seed(42)
-    cfg = trial_config(width, depth, "completep" if depth > 3 else "add")
+    cfg = PrefixLMConfig(hidden_size=64 * width, num_attention_heads=width, num_hidden_layers=depth,
+                         exit_widths=[width], loss_type="cross_entropy", membership_normalized_gradients=False,
+                         triangular_backend="cublas", completep_base_depth=3 if depth > 3 else None)
     cfg.vocab_size, cfg.bos_token_id, cfg.eos_token_id = 129, 1, 2
     model = PrefixLMForCausalLM(cfg).to(device).train()
     ids = torch.randint(cfg.vocab_size, (2, 13), device=device)
@@ -89,7 +89,9 @@ def test_explicit_attention_backward_including_values():
 def test_accumulated_clipped_adamw():
     """Compare fused AdamW against the closed-form first update for both epsilon groups."""
     torch.manual_seed(42)
-    cfg = trial_config(1, 6, "completep")
+    cfg = PrefixLMConfig(hidden_size=64, num_attention_heads=1, num_hidden_layers=6,
+                         loss_type="cross_entropy", membership_normalized_gradients=False,
+                         triangular_backend="cublas", completep_base_depth=3)
     cfg.vocab_size, cfg.bos_token_id, cfg.eos_token_id = 129, 1, 2
     model = PrefixLMForCausalLM(cfg).cuda().train()
     lr = 0.0037

@@ -354,20 +354,17 @@ def test_meta_init_registration_save_reload_and_generate(tmp_path):
     torch.testing.assert_close(cached, restored.generate(ids, use_cache=False, **kwargs))
 
 
-@pytest.mark.parametrize("variant", ["add", "full", "block6"])
-def test_configs_and_flame_flops(variant):
-    config = "gpt2_small_preln.json" if variant == "add" else "gpt2_small.json"
-    c = AutoConfig.from_pretrained(Path(__file__).parents[1] / "configs" / "prefix_lm" / config)
-    if variant == "block6":
-        c.attnres_group_sublayers = 6
-    assert c.residual_mode == ("add" if variant == "add" else "attnres")
-    if variant == "add":
-        assert c.exit_depths == [12] and c.membership_normalized_gradients and c.loss_type == "hsd"
+def test_e0_config_and_flame_flops():
+    config = Path(__file__).parents[1] / "configs" / "prefix_lm" / "gpt2_small.json"
+    c = AutoConfig.from_pretrained(config)
+    assert c.residual_mode == "add" and c.position_embedding_type == "rope"
+    assert c.exit_widths == [12] and c.exit_depths == [12]
+    assert not c.membership_normalized_gradients and c.loss_type == "cross_entropy"
     with torch.device("meta"):
         model = AutoModelForCausalLM.from_config(c)
-    row = costs.cost(12, 12, variant, c.exit_depths)
+    row = costs.cost(12, 12)
     assert c.training_flops_per_token(1024) == 3 * row["total_flops"]
-    assert sum(p.numel() for p in model.parameters()) == row["active_nonembedding_params"] + (50257 + 1024) * 768
+    assert sum(p.numel() for p in model.parameters()) == row["parameters"] == 84_724_992
 
 
 @pytest.mark.parametrize("overrides", [

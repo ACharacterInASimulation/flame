@@ -190,6 +190,8 @@ class PrefixLMModel(PrefixLMPreTrainedModel):
 
 class PrefixLMForCausalLM(PrefixLMPreTrainedModel, GenerationMixin):
     _tied_weights_keys = {"lm_head.weight": "model.embeddings.weight"}
+    # Runtime memory budget, local to this model and independent of saved weights.
+    fused_ce_tokens = 0
 
     def __init__(self, config):
         super().__init__(config)
@@ -239,7 +241,7 @@ class PrefixLMForCausalLM(PrefixLMPreTrainedModel, GenerationMixin):
                 targets = targets.index_fill(1, starts - 1, -100)
             loss = prefix_loss(
                 outputs.exit_states, weight, targets, widths, depths, c.loss_type, c.loss_chunk_tokens, c.fuse_prefix_loss,
-                c.classifier_backend,
+                c.classifier_backend, fused_ce_tokens=self.fused_ce_tokens,
             )
         keep = slice(-logits_to_keep, None) if isinstance(logits_to_keep, int) else logits_to_keep
         if return_all_logits:

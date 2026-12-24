@@ -8,7 +8,7 @@
 
 Welcome to 🔥 `flame`, a minimal and efficient framework built on `torchtitan` for language models with blazing efficiency.
 
-**Prefix-LM** · [Width-64 LR sweep](experiments/prefix_lm/README.md) · [Model and inference guide](custom_models/prefix_lm/README.md) · [FLOP calculator](benchmarks/prefix_lm/FLOPS.md)
+**Prefix-LM** · [20B experiments](experiments/prefix_lm/README.md) · [Results](experiments/prefix_lm/E0_RESULTS.md) · [Model](custom_models/prefix_lm/README.md) · [FLOPs](benchmarks/prefix_lm/FLOPS.md)
 
 **Feature Highlights:**
 

@@ -1,34 +1,34 @@
 {
     "model": "gpt2_small.json",
-    "job": "train.toml",
-    "residuals": {
-        "add": {"residual_mode": "add", "attnres_group_sublayers": null},
-        "full": {"residual_mode": "attnres", "attnres_group_sublayers": 1},
-        "block6": {"residual_mode": "attnres", "attnres_group_sublayers": 6}
+    "seed": 45,
+    "peak_lr": {
+        "3": 0.011313708498984764,
+        "6": 0.011313708498984762,
+        "9": 0.009237604307034013,
+        "12": 0.011313708498984764
     },
-    "arms": {
-        "static": {"widths": "each", "depths": "each"},
-        "width": {"widths": "all", "depths": "max"},
-        "depth": {"widths": "max", "depths": "all"},
-        "joint": {"widths": "all", "depths": "all"}
+    "microbatches": {
+        "64":  [128, 128, 128, 128],
+        "128": [128, 128, 128, 128],
+        "192": [32, 32, 32, 32],
+        "256": [128, 128, 128, 128],
+        "320": [32, 32, 32, 32],
+        "384": [128, 128, 64, 64],
+        "448": [128, 128, 64, 64],
+        "512": [128, 64, 64, 64],
+        "576": [128, 64, 64, 64],
+        "640": [128, 64, 64, 64],
+        "704": [128, 64, 64, 64],
+        "768": [128, 64, 64, 64]
     },
-    "standalone_defaults": {
-        "width": 6,
-        "depth": 3,
-        "completep_base_depth": 3,
-        "steps": 384,
-        "seed": 42,
-        "confirmation_steps": 1144,
-        "confirmation_seed": 43
-    },
+    "optimizer": {"name": "AdamW", "beta1": 0.9, "beta2": 0.95, "eps": 1e-8, "weight_decay": 0.01},
+    "lr_scheduler": {"warmup_steps": 500, "decay_ratio": 0.1, "decay_type": "linear", "lr_min": 0.0},
+    "max_norm": 1.0,
     "budgets": [
         {"target_tokens": 2500000000, "steps": 9537, "fork_after_step": 8583},
         {"target_tokens": 5000000000, "steps": 19073, "fork_after_step": 17166},
         {"target_tokens": 10000000000, "steps": 38147, "fork_after_step": 34332},
         {"target_tokens": 20000000000, "steps": 76294, "fork_after_step": null}
     ],
-    "cost": {
-        "context_tokens": 1024,
-        "kv_bytes_per_element": 2
-    }
+    "cost": {"context_tokens": 1024, "kv_bytes_per_element": 2}
 }

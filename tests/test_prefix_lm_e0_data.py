@@ -9,8 +9,7 @@ import pytest
 import torch
 
 from experiments.prefix_lm import prepare_data as prep
-from experiments.prefix_lm import tune_depth
-from experiments.prefix_lm.width_tuning import sweep as plan
+from experiments.prefix_lm import grid as plan, train
 
 
 def test_pinned_corpus_resume_and_document_boundaries(tmp_path, monkeypatch):
@@ -63,24 +62,50 @@ def test_pinned_corpus_resume_and_document_boundaries(tmp_path, monkeypatch):
     assert len(seen) == calls
 
 
+def test_verify_existing_binaries_without_modifying_source(tmp_path, monkeypatch):
+    pins, source, view = (tmp_path / name for name in ("pins", "raw", "view"))
+    for folder in (pins, source, view):
+        folder.mkdir()
+    monkeypatch.setattr(prep, "PINS", pins)
+    manifest = {}
+    for split, payload in (("train", b"1234"), ("val", b"56")):
+        name = f"{split}.bin"
+        (source / name).write_bytes(payload)
+        manifest[f"{split}_file"] = name
+        manifest[f"{split}_tokens"] = len(payload) // 2
+        manifest[f"{split}_sha256"] = hashlib.sha256(payload).hexdigest()
+    (pins / "dataset_manifest.json").write_text(json.dumps(manifest))
+    (source / "train.bin").write_bytes(b"4321")
+    with pytest.raises(ValueError, match="SHA-256"):
+        prep.link_existing(source, view)
+    assert not list(view.iterdir())
+    (source / "train.bin").write_bytes(b"1234")
+    prep.link_existing(source, view)
+    prep.link_existing(source, view)
+    assert (view / "train.bin").samefile(source / "train.bin")
+    assert (view / "val.bin").samefile(source / "val.bin")
+    assert (view / "dataset_manifest.json").read_bytes() == (pins / "dataset_manifest.json").read_bytes()
+    assert sorted(p.name for p in source.iterdir()) == ["train.bin", "val.bin"]
+
+
 def test_data_replay_detects_changed_tokens_and_order(tmp_path, monkeypatch):
     manifest = tmp_path / "dataset_manifest.json"
     manifest.write_bytes(plan.E0_MANIFEST.read_bytes())
     tokens = torch.arange(24, dtype=torch.int32).view(3, 2, 4)
-    monkeypatch.setattr(tune_depth, "validation_batches", lambda path, full: tokens[:1])
-    monkeypatch.setattr(tune_depth, "train_chunks", lambda path, seed, steps: (tokens[:1], tokens[1:]))
+    monkeypatch.setattr(train, "validation_batches", lambda path: tokens[:1])
+    monkeypatch.setattr(train, "train_chunks", lambda path, seed, steps: (tokens[:1], tokens[1:]))
     monkeypatch.setattr(plan, "E0_VALIDATION", hashlib.sha256(tokens[:1].numpy()).hexdigest())
     digest = b""
     for step in tokens:
         digest = hashlib.sha256(digest + step.numpy().tobytes()).digest()
-    monkeypatch.setattr(plan, "E0_TRAIN", digest.hex())
-    plan.check_data(tmp_path)
+    monkeypatch.setitem(plan.TRAIN_HASH, 9537, digest.hex())
+    train.check_data(tmp_path)
     tokens[1:] = tokens[1:].flip(0)
     with pytest.raises(ValueError, match="sampling order"):
-        plan.check_data(tmp_path)
+        train.check_data(tmp_path)
     tokens[0, 0, 0] += 1
     with pytest.raises(ValueError, match="Validation windows"):
-        plan.check_data(tmp_path)
+        train.check_data(tmp_path)
     manifest.write_text("{}")
     with pytest.raises(ValueError, match="manifest"):
-        plan.check_data(tmp_path)
+        train.check_data(tmp_path)
